@@ -2,8 +2,9 @@ name: Release
 
 on:
   push:
-    tags:
-      - 'v*'
+    branches: [main]
+    tags: ['v*']
+  workflow_dispatch:
 
 permissions:
   contents: write
@@ -19,12 +20,13 @@ jobs:
           distribution: temurin
           java-version: '17'
 
-      - uses: android-actions/setup-android@v3
-
-      - name: Install SDK packages
+      # GitHub's ubuntu runners ship with the Android SDK preinstalled.
+      - name: Android SDK info
         run: |
-          yes | sdkmanager --licenses >/dev/null || true
-          sdkmanager "platforms;android-28" "build-tools;35.0.0"
+          echo "ANDROID_HOME=$ANDROID_HOME"
+          echo "ANDROID_SDK_ROOT=$ANDROID_SDK_ROOT"
+          ls "$ANDROID_HOME/build-tools" 2>/dev/null || true
+          ls "$ANDROID_HOME/platforms" 2>/dev/null || true
 
       # Optional: add a repository secret KEYSTORE_BASE64 (base64 of launcher.keystore)
       # so every release is signed with the same key and can update in place.
@@ -38,11 +40,16 @@ jobs:
           fi
 
       - name: Build APK
-        env:
-          BUILD_TOOLS: '35.0.0'
         run: bash launcher/build.sh
 
+      - name: Upload build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: orbit-tv-apk
+          path: launcher/build/diy-os.apk
+
       - name: Prepare release asset
+        if: startsWith(github.ref, 'refs/tags/')
         run: |
           mkdir -p dist
           VERSION="${GITHUB_REF_NAME#v}"
@@ -50,6 +57,7 @@ jobs:
           sha256sum dist/*.apk >> "$GITHUB_STEP_SUMMARY"
 
       - name: Create release
+        if: startsWith(github.ref, 'refs/tags/')
         uses: softprops/action-gh-release@v2
         with:
           files: dist/*.apk
