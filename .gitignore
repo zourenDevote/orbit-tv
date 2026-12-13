@@ -1,0 +1,21 @@
+# build outputs
+launcher/build/
+*.apk
+*.idsig
+*.keystore
+*.jks
+
+# python
+__pycache__/
+.pytest_cache/
+
+# local device / media / scraped playlists
+apks/
+backup/
+photo/
+vedio/
+sources/
+
+# OS
+.DS_Store
+Thumbs.db
