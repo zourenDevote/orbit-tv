@@ -20,6 +20,13 @@
 
 > 截图来自 HTML 原型（`launcher/mockup/orbit-v3.html`），与真机画面一致。
 
+## 下载
+
+- 最新 Release：<https://github.com/zourenDevote/orbit-tv/releases>
+- Release 中的 APK **就是 ORBIT TV 桌面本身**，不包含 Kodi、影视应用或直播源
+- 官方 Release 由 GitHub Actions 自动构建；本地 `build.sh` 生成的签名和 Release 版不同，覆盖安装前可能需要先卸载旧版
+- 当前版本：**v0.1**（versionCode 1）
+
 ## 环境要求
 
 - Android 9+（API 28+）的电视盒子 / 平板，带方向键或遥控器
