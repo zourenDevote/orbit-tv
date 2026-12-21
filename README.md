@@ -48,7 +48,7 @@
 
 - 服务监听 `8790–8799`（被占顺延），地址包含 8 位随机 token，只有局域网可访问；TV 上可在弹层里「更换令牌」
 - 电视端只负责发送几十 KB 的静态页面和 JSON，手机端负责渲染；空闲时服务线程阻塞等待，CPU 开销可忽略
-- 遥控在桌面前台时直接驱动桌面；Kodi 等其它 App 在前台时需要 root（SuperSU 授权 ORBIT TV）才能注入按键；「主页」无需 root
+- 遥控在桌面前台时直接驱动桌面，不需要 root；当 Kodi 等其它 App 在前台时，普通应用无法注入按键，ORBIT TV 会复用**一个持久 root shell**（SuperSU 首次询问时勾选「记住选择」并允许即可，之后不再重复弹窗）；「主页」不需要 root
 - 上传 Kodi 列表需要电视授予「存储」权限（首次上传时电视会弹允许框），默认路径为 `/storage/emulated/0/iptv-unicom.m3u`，请把 Kodi PVR 的 `m3uPath` 指向该文件；上传后需重启 Kodi 生效
 - 手机 App `minSdk 26`、`targetSdk 34`，适配 Android 14+ / 小米 HyperOS；安装时需允许「安装未知应用」，首次扫码需授予相机权限
 
@@ -59,7 +59,7 @@
   - `orbit-tv-<版本>.apk`：**ORBIT TV 桌面本身**（不包含 Kodi、影视应用或直播源）
   - `orbit-tv-phone-<版本>.apk`：**ORBIT 遥控** 手机 App（遥控 + 管理）
 - 官方 Release 由 GitHub Actions 自动构建；本地 `build.sh` 生成的签名和 Release 版不同，覆盖安装前可能需要先卸载旧版
-- 当前版本：**v0.2**（versionCode 2）
+- 当前版本：**v0.3**（versionCode 3）
 
 ## 环境要求
 

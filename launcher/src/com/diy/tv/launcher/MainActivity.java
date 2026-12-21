@@ -872,7 +872,7 @@ public class MainActivity extends Activity {
             o.put("temp", socTemp());
             o.put("mem", memoryPct());
             o.put("storage", storagePct());
-            o.put("version", "0.2");
+            o.put("version", "0.3");
             o.put("build", "08");
             o.put("wallpaper", new File(getFilesDir(), "wallpaper.img").exists());
             JSONObject prefs = new JSONObject();
@@ -968,16 +968,64 @@ public class MainActivity extends Activity {
         }
     }
 
+    /* ---- one persistent root shell: SuperSU asks once, then keys reuse it ---- */
+    private Process rootProc;
+    private java.io.OutputStream rootIn;
+    private long rootDeniedUntil = 0L;
+
+    private void drainStream(final java.io.InputStream in) {
+        new Thread(new Runnable() {
+            @Override public void run() {
+                try {
+                    byte[] buf = new byte[256];
+                    while (in.read(buf) != -1) { }
+                } catch (Exception ignored) {
+                }
+            }
+        }, "root-drain").start();
+    }
+
+    private synchronized boolean rootCommand(String cmd) {
+        try {
+            if (rootProc == null || !rootProc.isAlive()) {
+                if (SystemClock.uptimeMillis() < rootDeniedUntil) return false;
+                rootProc = Runtime.getRuntime().exec(new String[]{"su"});
+                rootIn = rootProc.getOutputStream();
+                drainStream(rootProc.getInputStream());
+                drainStream(rootProc.getErrorStream());
+                final Process started = rootProc;
+                handler.postDelayed(new Runnable() {
+                    @Override public void run() {
+                        synchronized (MainActivity.this) {
+                            if (rootProc == started && !started.isAlive()) {
+                                // denied or exited: back off so a held key does not spam prompts
+                                rootDeniedUntil = SystemClock.uptimeMillis() + 8000L;
+                            }
+                        }
+                    }
+                }, 1200L);
+            }
+            rootIn.write((cmd + "\n").getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            rootIn.flush();
+            return true;
+        } catch (Exception e) {
+            closeRootShell();
+            return false;
+        }
+    }
+
+    private synchronized void closeRootShell() {
+        try { if (rootIn != null) rootIn.close(); } catch (Exception ignored) { }
+        try { if (rootProc != null) rootProc.destroy(); } catch (Exception ignored) { }
+        rootProc = null;
+        rootIn = null;
+    }
+
     /** Control other apps while they are in the foreground (needs root). */
     private void injectKeyGlobal(final int keyCode) {
         new Thread(new Runnable() {
             @Override public void run() {
-                try {
-                    Process p = Runtime.getRuntime().exec(
-                            new String[]{"su", "-c", "input keyevent " + keyCode});
-                    p.waitFor();
-                } catch (Exception ignored) {
-                }
+                rootCommand("input keyevent " + keyCode);
             }
         }, "phone-key").start();
     }
@@ -1063,13 +1111,7 @@ public class MainActivity extends Activity {
         Toast.makeText(this, "正在重启…", Toast.LENGTH_SHORT).show();
         new Thread(new Runnable() {
             @Override public void run() {
-                try {
-                    Process p = Runtime.getRuntime().exec(new String[]{"su", "-c", "reboot"});
-                    int code = p.waitFor();
-                    if (code != 0) failPowerOff();
-                } catch (Exception e) {
-                    failPowerOff();
-                }
+                if (!rootCommand("reboot")) failPowerOff();
             }
         }, "reboot").start();
     }
@@ -1205,13 +1247,7 @@ public class MainActivity extends Activity {
         Toast.makeText(this, "正在关机…", Toast.LENGTH_SHORT).show();
         new Thread(new Runnable() {
             @Override public void run() {
-                try {
-                    Process p = Runtime.getRuntime().exec(new String[]{"su", "-c", "reboot -p"});
-                    int code = p.waitFor();
-                    if (code != 0) failPowerOff();
-                } catch (Exception e) {
-                    failPowerOff();
-                }
+                if (!rootCommand("reboot -p")) failPowerOff();
             }
         }, "power-off").start();
     }
@@ -1607,6 +1643,7 @@ public class MainActivity extends Activity {
     @Override
     protected void onDestroy() {
         super.onDestroy();
+        closeRootShell();
         PhoneServer.stop();
         phoneServer = null;
         if (sInstance == this) sInstance = null;

@@ -50,10 +50,10 @@ ORBIT TV 在电视端内置了一个局域网 HTTP 服务（`PhoneServer.java`�
 
 ## 权限与限制
 
-- **遥控**：桌面在前台时直接向 Activity 派发按键，不需要 root；其它 App（如 Kodi）在前台时通过 `su -c input keyevent` 注入，需要 root 并在 SuperSU 中允许 ORBIT TV
+- **遥控**：桌面在前台时直接向 Activity 派发按键，不需要 root；其它 App（如 Kodi）在前台时，普通应用无法注入按键，会通过一个**持久 root shell** 执行 `input keyevent`。SuperSU 首次弹窗时勾选「记住选择」并允许即可，之后所有按键复用同一个 shell，不再重复询问；若拒绝，8 秒内不会再次弹窗以免刷屏
 - **主页**：通过拉起 `MainActivity` 实现，不需要 root
 - **Kodi 列表**：写入 `/storage/emulated/0/iptv-unicom.m3u`，首次上传时电视会弹出「存储」权限请求，允许后重试；需把 Kodi PVR IPTV Simple 的 `m3uPath` 指向该文件，上传后重启 Kodi 生效
-- **电源/重启**：`su -c reboot`，需要 root 授权
+- **电源/重启**：复用同一个 root shell 执行 `reboot` / `reboot -p`，需要 root 授权
 
 ## 手机 App
 
