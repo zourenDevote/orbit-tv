@@ -65,6 +65,17 @@ if [ ! -f "$AJ" ]; then
 fi
 [ -n "$AJ" ] && [ -f "$AJ" ] || die "android.jar not found; install platforms;android-28"
 
+# ---------- bundled ZXing core (QR codes) ----------
+LIB="$(cd .. && pwd)/libs/zxing-core-3.5.3.jar"
+[ -f "$LIB" ] || die "missing $LIB"
+if command -v cygpath >/dev/null 2>&1; then
+  LIB="$(cygpath -w "$LIB")"
+fi
+case "$(uname -s)" in
+  MINGW*|MSYS*|CYGWIN*) CP_SEP=';' ;;
+  *) CP_SEP=':' ;;
+esac
+
 # ---------- JDK ----------
 JAVAC="${JAVAC:-}"
 KEYTOOL="${KEYTOOL:-}"
@@ -123,19 +134,22 @@ mkdir -p build/classes build/dex
 "$AAPT2" link -o build/base.apk -I "$AJ" \
   --manifest AndroidManifest.xml --min-sdk-version 28 --target-sdk-version 28
 
-"$JAVAC" --release 8 -encoding UTF-8 -classpath "$AJ" \
+"$JAVAC" --release 8 -encoding UTF-8 -classpath "$AJ$CP_SEP$LIB" \
   -d build/classes src/com/diy/tv/launcher/*.java
 
 "$D8" --lib "$AJ" --min-api 28 --output build/dex \
-  build/classes/com/diy/tv/launcher/*.class
+  build/classes/com/diy/tv/launcher/*.class "$LIB"
 
 "$PYTHON" - <<'EOF'
-import glob, os, shutil, zipfile
+import os, shutil, zipfile
 shutil.copy('build/base.apk', 'build/unaligned.apk')
 with zipfile.ZipFile('build/unaligned.apk', 'a', zipfile.ZIP_DEFLATED) as z:
     z.write('build/dex/classes.dex', 'classes.dex')
-    for f in sorted(glob.glob('assets/*')):
-        z.write(f, 'assets/' + os.path.basename(f))
+    for root, dirs, files in os.walk('assets'):
+        dirs.sort()
+        for name in sorted(files):
+            path = os.path.join(root, name).replace('\\', '/')
+            z.write(path, path)
 EOF
 
 "$ZIPALIGN" -f 4 build/unaligned.apk build/aligned.apk

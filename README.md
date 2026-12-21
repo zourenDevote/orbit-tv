@@ -2,7 +2,7 @@
 
 [English](#english) · 中文
 
-**ORBIT TV** 是一个为 Android TV 盒子写的原生自定义桌面：中央六边形应用轮盘、实时系统监控、系统快捷面板，以及为低功耗盒子调过的动效与音效。纯 Java、无第三方依赖、不打包任何播放器或内容。
+**ORBIT TV** 是一个为 Android TV 盒子写的原生自定义桌面：中央六边形应用轮盘、实时系统监控、系统快捷面板、局域网手机控制，以及为低功耗盒子调过的动效与音效。纯 Java、无第三方依赖（仅内置 ZXing 用于二维码）、不打包任何播放器或内容。
 
 ![ORBIT TV main screen](docs/images/ui-main.png)
 
@@ -11,7 +11,8 @@
 - **Hex-grid 轮盘**：选中项固定在 12 点方向，双层六边形套框、金边流光、扩散光环
 - **中央 Hub**：应用图标 / 名称 / 类型标签，随轮盘联动
 - **系统监控**：SoC 温度、内存占用、/data 存储、构建号
-- **系统快捷面板**：设置、网络（实时 IPv4）、投屏、电源（需 root）
+- **系统快捷面板**：手机、设置、网络（实时 IPv4）、投屏、电源（需 root）
+- **手机控制**：电视内置局域网控制页，扫码即可用；配套「ORBIT 遥控」Android App
 - **低功耗动效**：静态背景 + 烘焙呼吸光 + 按需爆发；实测空闲 CPU ~4.5%
 - **遥控器优先**：全部操作可用方向键 / OK / 返回完成
 - **配套工具**：开机动画打包、音效合成、HTML 原型
@@ -20,12 +21,45 @@
 
 > 截图来自 HTML 原型（`launcher/mockup/orbit-v3.html`），与真机画面一致。
 
+## 手机控制（v0.2）
+
+电视在系统快捷面板提供 **「手机」** 入口，打开后显示二维码与连接地址（例如 `http://192.168.1.100:8790/k7m2x9qa/`）。手机与电视连同一 Wi-Fi：
+
+1. **浏览器直接打开**：扫码或用手机浏览器输入地址，首次打开后可「添加到主屏幕」当 App 用
+2. **ORBIT 遥控 App**：安装 Release 里的 `orbit-tv-phone-*.apk`，点「扫一扫」扫描电视二维码，或粘贴链接 / 从相册/浏览器分享链接到 App
+
+| 手机端页面 | 说明 |
+|---|---|
+| 遥控 | 方向键 / OK / 返回 / 主页 / 音量± / 启动 Kodi / 电源 |
+| 应用 | 列出电视应用，一键启动；编辑模式可调整轮盘顺序、隐藏/恢复应用 |
+| 媒体 | 从手机上传壁纸（自动压缩到 1080p）、上传 M3U 替换 Kodi 播放列表 |
+| 设置 | 温度/内存/存储，桌面音效/流光动效/呼吸光开关，网络/投屏/系统设置入口 |
+
+![Phone control on TV](docs/images/tv-phone-overlay.png)
+
+<p>
+<img src="docs/images/web-remote.png" width="24%">
+<img src="docs/images/web-apps.png" width="24%">
+<img src="docs/images/web-media.png" width="24%">
+<img src="docs/images/web-settings.png" width="24%">
+</p>
+
+**说明**
+
+- 服务监听 `8790–8799`（被占顺延），地址包含 8 位随机 token，只有局域网可访问；TV 上可在弹层里「更换令牌」
+- 电视端只负责发送几十 KB 的静态页面和 JSON，手机端负责渲染；空闲时服务线程阻塞等待，CPU 开销可忽略
+- 遥控在桌面前台时直接驱动桌面；Kodi 等其它 App 在前台时需要 root（SuperSU 授权 ORBIT TV）才能注入按键；「主页」无需 root
+- 上传 Kodi 列表需要电视授予「存储」权限（首次上传时电视会弹允许框），默认路径为 `/storage/emulated/0/iptv-unicom.m3u`，请把 Kodi PVR 的 `m3uPath` 指向该文件；上传后需重启 Kodi 生效
+- 手机 App `minSdk 26`、`targetSdk 34`，适配 Android 14+ / 小米 HyperOS；安装时需允许「安装未知应用」，首次扫码需授予相机权限
+
 ## 下载
 
 - 最新 Release：<https://github.com/zourenDevote/orbit-tv/releases>
-- Release 中的 APK **就是 ORBIT TV 桌面本身**，不包含 Kodi、影视应用或直播源
+- Release 包含两个 APK：
+  - `orbit-tv-<版本>.apk`：**ORBIT TV 桌面本身**（不包含 Kodi、影视应用或直播源）
+  - `orbit-tv-phone-<版本>.apk`：**ORBIT 遥控** 手机 App（遥控 + 管理）
 - 官方 Release 由 GitHub Actions 自动构建；本地 `build.sh` 生成的签名和 Release 版不同，覆盖安装前可能需要先卸载旧版
-- 当前版本：**v0.1**（versionCode 1）
+- 当前版本：**v0.2**（versionCode 2）
 
 ## 环境要求
 
@@ -41,14 +75,11 @@
 
 ```bash
 export ANDROID_SDK_ROOT="$HOME/Android/Sdk"   # Windows: %LOCALAPPDATA%\Android\Sdk
-bash launcher/build.sh
+bash launcher/build.sh     # TV 桌面 → launcher/build/diy-os.apk
+bash phone/build.sh        # 手机 App → phone/build/orbit-tv-phone.apk
 ```
 
-构建脚本会自动寻找 `aapt2` / `javac` / `d8` / `zipalign` / `apksigner`，输出：
-
-```
-launcher/build/diy-os.apk
-```
+构建脚本会自动寻找 `aapt2` / `javac` / `d8` / `zipalign` / `apksigner`，并编译 `libs/zxing-core-3.5.3.jar` 进 APK。
 
 音效可以重新生成（输出到 `launcher/assets/`）：
 
@@ -85,6 +116,7 @@ adb shell pm disable-user --user 0 <stock-launcher-package>
 
 ## 系统快捷面板
 
+- **手机**：显示手机控制二维码与连接地址（`PhoneServer` + ZXing），可更换令牌
 - **设置**：优先启动 `com.droidlogic.tv.settings`，不存在则回退到 `Settings.ACTION_SETTINGS`
 - **网络**：`Settings.ACTION_WIFI_SETTINGS`，面板里实时显示 wlan0 / eth0 的 IPv4
 - **投屏**：`android.settings.CAST_SETTINGS`，回退到无线设置
@@ -138,10 +170,15 @@ python3 tools/build_bootanimation.py --help
 ## 目录结构
 
 ```
-launcher/              Android 应用源码（原生 Java + Canvas）
+launcher/              TV 桌面源码（原生 Java + Canvas）
   assets/              合成音效
+  assets/web/          手机控制页（单页 HTML/CSS/JS，由 TV 内置服务提供）
   mockup/              HTML 交互原型
   build.sh             无 Gradle 构建脚本
+phone/                 手机 App 源码（WebView + 相机扫码，原生 Java）
+  res/                 应用图标
+  build.sh             无 Gradle 构建脚本
+libs/                  ZXing core 3.5.3（Apache-2.0，二维码生成与扫码）
 tools/                 开机动画 / 音效生成工具
 tests/                 build_bootanimation 单元测试
 docs/                  设计、Kodi 配置、模拟器指南
@@ -159,18 +196,21 @@ samples/demo.m3u       公开测试流示例
 
 [MIT](LICENSE) © 2026 Devotes
 
+第三方组件：`libs/zxing-core-3.5.3.jar` 按 Apache License 2.0 授权（见 `libs/LICENSE-APACHE-2.0.txt` 与 `libs/NOTICE-zxing.txt`）。
+
 ---
 
 ## English
 
-**ORBIT TV** is a lightweight, dependency-free Android TV launcher written in plain Java. It features a rotating hex-grid app carousel, live system stats (SoC temperature, RAM, storage), a system quick panel (settings / network / cast / power), and carefully tuned animations for low-end TV boxes.
+**ORBIT TV** is a lightweight, dependency-free Android TV launcher written in plain Java. It features a rotating hex-grid app carousel, live system stats (SoC temperature, RAM, storage), a system quick panel (phone / settings / network / cast / power), a built-in LAN phone control page, and carefully tuned animations for low-end TV boxes.
 
-- Pure Java, no native libraries, minSdk 28 (Android 9+)
+- Pure Java, no native libraries (only ZXing core for QR codes), minSdk 28 (Android 9+)
+- **Phone control**: scan the QR shown under Quick panel → Phone, then use the browser or the bundled **ORBIT 遥控** Android app (`minSdk 26`, `targetSdk 34`) for D-pad, app management, wallpaper upload and Kodi playlist upload
 - Tested on X96 Max+ (Amlogic S905X3, Android 9, 32-bit userland)
 - Idle CPU ~4.5%, PSS ~56 MB, SoC ~57°C on the test device
-- Build: `bash launcher/build.sh` (Android SDK platform 28 + build-tools, JDK 17+, Python 3)
+- Build: `bash launcher/build.sh` and `bash phone/build.sh` (Android SDK platform 28 + build-tools, JDK 17+, Python 3)
 - Install: `adb install -r launcher/build/diy-os.apk`, then set it as HOME via `cmd package set-home-activity`
-- Power-off action requires root; no IPTV streams or copyrighted content are bundled
+- Power-off and global key injection require root; no IPTV streams or copyrighted content are bundled
 - The visual style is hex-grid / arcane-tech inspired, not affiliated with Riot Games
 
 Released under the [MIT License](LICENSE).

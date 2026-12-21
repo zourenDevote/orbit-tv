@@ -23,7 +23,11 @@ https://example.com/live/index.m3u8
 
 1. 安装与设备 ABI 匹配的 Kodi（32 位盒子用 `armeabi-v7a`，64 位用 `arm64-v8a`）
 2. 启用 **PVR IPTV Simple Client**（Kodi 21 是 21.x 版本）
-3. 把 M3U 放到 Kodi 能访问的路径，例如：
+3. 把 M3U 放到共享存储（推荐，ORBIT TV 手机页可直接上传）：
+   ```
+   /storage/emulated/0/iptv-unicom.m3u
+   ```
+   也可以放在 Kodi 自己的目录（但 ORBIT TV 无法直接写入）：
    ```
    /storage/emulated/0/Android/data/org.xbmc.kodi/files/channels.m3u
    ```
@@ -35,7 +39,7 @@ https://example.com/live/index.m3u8
    ```xml
    <setting id="kodi_addon_instance_enabled">true</setting>
    <setting id="m3uPathType">0</setting>
-   <setting id="m3uPath">/storage/emulated/0/Android/data/org.xbmc.kodi/files/channels.m3u</setting>
+   <setting id="m3uPath">/storage/emulated/0/iptv-unicom.m3u</setting>
    ```
    `kodi_addon_instance_enabled` 缺失时 PVR 会显示 0 个频道。
 5. 启用 PVR 管理器并重启 Kodi：

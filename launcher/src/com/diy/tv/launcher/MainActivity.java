@@ -2,8 +2,11 @@ package com.diy.tv.launcher;
 
 import android.app.Activity;
 import android.content.Intent;
+import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.content.pm.ResolveInfo;
+import android.media.AudioManager;
+import android.os.SystemClock;
 import android.provider.Settings;
 import android.graphics.Bitmap;
 import android.graphics.Canvas;
@@ -26,6 +29,10 @@ import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
 
+import org.json.JSONArray;
+import org.json.JSONObject;
+
+import java.io.File;
 import java.net.Inet4Address;
 import java.net.InetAddress;
 import java.net.InterfaceAddress;
@@ -35,8 +42,11 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
 import java.util.Date;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.Set;
 
 /**
  * ZOUREN TV - Hextech carousel home screen.
@@ -67,6 +77,10 @@ public class MainActivity extends Activity {
             {"com.lizongying.mytv0", "我的电视"},
     };
     private static final int MAX_WHEEL = 8;
+    private static final String PREFS_UI = "ui_prefs";
+    private static final String PREFS_WHEEL = "wheel_cfg";
+
+    private static MainActivity sInstance;
 
     private final PackageManager pm() {
         return getPackageManager();
@@ -95,6 +109,19 @@ public class MainActivity extends Activity {
     private View powerConfirm;
     private View focusBeforePower;
 
+    private PhoneServer phoneServer;
+    private FrameLayout phoneOverlay;
+    private ImageView phoneQrView;
+    private TextView phoneUrlView;
+    private TextView phoneStatusView;
+    private View phoneRotateBtn;
+    private View focusBeforePhone;
+
+    private volatile boolean isForeground = false;
+    private volatile List<AppEntry> appsSnapshot = Collections.emptyList();
+    private volatile Set<String> wheelPkgs = Collections.emptySet();
+    private volatile List<String> wheelOrderList = Collections.emptyList();
+
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final SimpleDateFormat timeFmt = new SimpleDateFormat("HH:mm", Locale.CHINA);
     private final SimpleDateFormat dateFmt = new SimpleDateFormat("MM / dd  EEE", Locale.CHINA);
@@ -120,6 +147,7 @@ public class MainActivity extends Activity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        sInstance = this;
         hideSystemUi();
         designW = getResources().getDisplayMetrics().widthPixels / 1920f;
 
@@ -183,7 +211,7 @@ public class MainActivity extends Activity {
         root.addView(hints, hlp);
 
         TextView footer = new TextView(this);
-        footer.setText("ORBIT TV  //  BUILD-07  //  HEXTECH CAROUSEL");
+        footer.setText("ORBIT TV  //  BUILD-08  //  HEXTECH CAROUSEL");
         footer.setTextSize(TypedValue.COMPLEX_UNIT_PX, px(12));
         footer.setTypeface(Typeface.SERIF);
         footer.setLetterSpacing(0.3f);
@@ -196,6 +224,9 @@ public class MainActivity extends Activity {
         root.addView(footer, flp);
 
         buildPowerOverlay();
+        buildPhoneOverlay();
+        phoneServer = PhoneServer.start(this);
+        applyPrefs();
 
         setContentView(root);
         loadAppsAsync();
@@ -322,7 +353,7 @@ public class MainActivity extends Activity {
         LinearLayout storeBox = statBox("STORAGE", storagePct());
         storageView = (TextView) storeBox.getChildAt(1);
         side.addView(storeBox);
-        side.addView(statBox("BUILD", "07"));
+        side.addView(statBox("BUILD", "08"));
         FrameLayout.LayoutParams slp = new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         slp.gravity = Gravity.LEFT | Gravity.CENTER_VERTICAL;
@@ -464,6 +495,9 @@ public class MainActivity extends Activity {
         llp.bottomMargin = px(12);
         quickPanel.addView(line, llp);
 
+        addQuickItem("手", "手机", "扫码控制 · 局域网", new Runnable() {
+            @Override public void run() { showPhoneLink(); }
+        });
         addQuickItem("设", "设置", "系统设置", new Runnable() {
             @Override public void run() { openSettings(); }
         });
@@ -630,6 +664,414 @@ public class MainActivity extends Activity {
         } catch (Exception ignored) {
         }
         return "○ 未连接";
+    }
+
+    /* ================= phone control ================= */
+
+    private boolean prefBool(String key, boolean def) {
+        return getSharedPreferences(PREFS_UI, MODE_PRIVATE).getBoolean(key, def);
+    }
+
+    private void applyPrefs() {
+        boolean sounds = prefBool("sounds", true);
+        boolean effects = prefBool("effects", true);
+        boolean glowOn = prefBool("glow", true);
+        if (carousel != null) {
+            carousel.setUiSoundsEnabled(sounds);
+            carousel.setEffectsEnabled(effects);
+        }
+        if (glow != null) {
+            if (glowOn) glow.startBreathing();
+            else glow.stopBreathing();
+        }
+    }
+
+    private void buildPhoneOverlay() {
+        phoneOverlay = new FrameLayout(this);
+        phoneOverlay.setBackgroundColor(0xCC010810);
+        phoneOverlay.setVisibility(View.GONE);
+        phoneOverlay.setClickable(true);
+
+        LinearLayout panel = new LinearLayout(this);
+        panel.setOrientation(LinearLayout.HORIZONTAL);
+        panel.setGravity(Gravity.CENTER_VERTICAL);
+        panel.setPadding(px(42), px(40), px(42), px(36));
+        panel.setBackground(new BevelDrawable(px(24), 0xF50A182A, 0xF5040A14,
+                0x8CC8AA6E, 0x330AC8B9));
+        FrameLayout.LayoutParams plp = new FrameLayout.LayoutParams(
+                px(1120), ViewGroup.LayoutParams.WRAP_CONTENT);
+        plp.gravity = Gravity.CENTER;
+        phoneOverlay.addView(panel, plp);
+
+        phoneQrView = new ImageView(this);
+        phoneQrView.setBackgroundColor(0xFFFFFFFF);
+        phoneQrView.setPadding(px(14), px(14), px(14), px(14));
+        phoneQrView.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        LinearLayout.LayoutParams qlp = new LinearLayout.LayoutParams(px(320), px(320));
+        qlp.rightMargin = px(42);
+        panel.addView(phoneQrView, qlp);
+
+        LinearLayout right = new LinearLayout(this);
+        right.setOrientation(LinearLayout.VERTICAL);
+        panel.addView(right, new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        TextView tag = new TextView(this);
+        tag.setText("PHONE LINK // 手机控制");
+        tag.setTextSize(TypedValue.COMPLEX_UNIT_PX, px(11));
+        tag.setLetterSpacing(0.3f);
+        tag.setTextColor(0xCC0AC8B9);
+        right.addView(tag);
+
+        TextView head = new TextView(this);
+        head.setText("用手机控制 ORBIT TV");
+        head.setTextSize(TypedValue.COMPLEX_UNIT_PX, px(30));
+        head.setTypeface(Typeface.create(Typeface.SERIF, Typeface.BOLD));
+        head.setTextColor(GOLD_BRIGHT);
+        LinearLayout.LayoutParams hlp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        hlp.topMargin = px(12);
+        hlp.bottomMargin = px(6);
+        right.addView(head, hlp);
+
+        TextView desc = new TextView(this);
+        desc.setText("电视自带控制页，无需安装 App；也可以安装「ORBIT 遥控」App 扫码连接。");
+        desc.setTextSize(TypedValue.COMPLEX_UNIT_PX, px(14));
+        desc.setTextColor(MUTED);
+        desc.setLetterSpacing(0.04f);
+        right.addView(desc);
+
+        phoneUrlView = new TextView(this);
+        phoneUrlView.setTextSize(TypedValue.COMPLEX_UNIT_PX, px(17));
+        phoneUrlView.setTypeface(Typeface.MONOSPACE);
+        phoneUrlView.setTextColor(TEAL);
+        phoneUrlView.setPadding(px(14), px(11), px(14), px(11));
+        GradientDrawable urlBg = new GradientDrawable();
+        urlBg.setColor(0xCC05141E);
+        urlBg.setStroke(px(1), 0x660AC8B9);
+        urlBg.setCornerRadius(px(8));
+        phoneUrlView.setBackground(urlBg);
+        LinearLayout.LayoutParams ulp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        ulp.topMargin = px(16);
+        right.addView(phoneUrlView, ulp);
+
+        TextView features = new TextView(this);
+        features.setText("◈ 虚拟遥控    ▦ 应用管理    ▧ 更换壁纸    ◉ 设备状态    ↑ 上传 Kodi 列表");
+        features.setTextSize(TypedValue.COMPLEX_UNIT_PX, px(13));
+        features.setTextColor(GOLD_BRIGHT);
+        features.setLetterSpacing(0.06f);
+        LinearLayout.LayoutParams flp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        flp.topMargin = px(16);
+        right.addView(features, flp);
+
+        TextView steps = new TextView(this);
+        steps.setText("1  手机扫码，或在浏览器输入上面的地址\n"
+                + "2  首次连接后可「添加到主屏幕」当 App 用\n"
+                + "3  也可以安装 ORBIT 遥控 App 扫码连接");
+        steps.setTextSize(TypedValue.COMPLEX_UNIT_PX, px(15));
+        steps.setTextColor(0xFFC7D3E0);
+        steps.setLineSpacing(px(6), 1f);
+        steps.setLetterSpacing(0.04f);
+        LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        slp.topMargin = px(14);
+        right.addView(steps, slp);
+
+        phoneStatusView = new TextView(this);
+        phoneStatusView.setText("● 服务已就绪 · 仅局域网可用");
+        phoneStatusView.setTextSize(TypedValue.COMPLEX_UNIT_PX, px(12));
+        phoneStatusView.setTextColor(0xCC0AC8B9);
+        phoneStatusView.setLetterSpacing(0.12f);
+        LinearLayout.LayoutParams stp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        stp.topMargin = px(14);
+        right.addView(phoneStatusView, stp);
+
+        LinearLayout btnRow = new LinearLayout(this);
+        btnRow.setOrientation(LinearLayout.HORIZONTAL);
+        btnRow.setGravity(Gravity.CENTER_VERTICAL);
+        phoneRotateBtn = powerButton("更换令牌");
+        phoneRotateBtn.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) { rotatePhoneToken(); }
+        });
+        LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(
+                px(160), ViewGroup.LayoutParams.WRAP_CONTENT);
+        blp.topMargin = px(18);
+        blp.rightMargin = px(16);
+        btnRow.addView(phoneRotateBtn, blp);
+
+        TextView closeHint = new TextView(this);
+        closeHint.setText("返回 关闭");
+        closeHint.setTextSize(TypedValue.COMPLEX_UNIT_PX, px(12));
+        closeHint.setTextColor(0xB38C97A8);
+        closeHint.setLetterSpacing(0.14f);
+        btnRow.addView(closeHint, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        right.addView(btnRow);
+
+        root.addView(phoneOverlay, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+    }
+
+    private void updatePhoneQr() {
+        if (phoneQrView == null || phoneStatusView == null || phoneUrlView == null) return;
+        String url = phoneServer != null ? phoneServer.url() : null;
+        if (url == null) {
+            phoneQrView.setImageBitmap(null);
+            phoneUrlView.setText("未连接局域网 · 请检查 Wi-Fi");
+            phoneStatusView.setText("○ 服务未就绪");
+            return;
+        }
+        Bitmap qr = PhoneServer.qrBitmap(url, px(292));
+        phoneQrView.setImageBitmap(qr);
+        phoneUrlView.setText(url);
+        String addr = phoneServer.addressText();
+        phoneStatusView.setText("● 服务已就绪 · " + addr + " · 仅局域网可用");
+    }
+
+    private void showPhoneLink() {
+        if (phoneOverlay == null) return;
+        if (phoneServer == null || !phoneServer.isRunning()) {
+            phoneServer = PhoneServer.start(this);
+        }
+        focusBeforePhone = getCurrentFocus();
+        updatePhoneQr();
+        phoneOverlay.setVisibility(View.VISIBLE);
+        if (carousel != null) carousel.playUiSelect();
+        if (phoneRotateBtn != null) phoneRotateBtn.requestFocus();
+    }
+
+    private void hidePhoneLink() {
+        if (phoneOverlay == null) return;
+        phoneOverlay.setVisibility(View.GONE);
+        if (carousel != null) carousel.playPanelTick();
+        if (focusBeforePhone != null) focusBeforePhone.requestFocus();
+        else if (carousel != null) carousel.requestFocus();
+    }
+
+    private void rotatePhoneToken() {
+        if (phoneServer == null) return;
+        phoneServer.rotateToken();
+        updatePhoneQr();
+        Toast.makeText(this, "已更换连接令牌，旧二维码失效", Toast.LENGTH_SHORT).show();
+    }
+
+    /** State JSON for the phone page. Safe to call from the HTTP worker thread. */
+    public JSONObject phoneState() {
+        JSONObject o = new JSONObject();
+        try {
+            o.put("name", "书房电视");
+            o.put("model", android.os.Build.MODEL);
+            String ip = PhoneServer.lanAddress();
+            o.put("ip", ip != null ? ip : "");
+            o.put("port", phoneServer != null ? phoneServer.port() : 0);
+            o.put("url", phoneServer != null ? phoneServer.url() : "");
+            o.put("state", isForeground ? "桌面" : "运行中");
+            o.put("temp", socTemp());
+            o.put("mem", memoryPct());
+            o.put("storage", storagePct());
+            o.put("version", "0.2");
+            o.put("build", "08");
+            o.put("wallpaper", new File(getFilesDir(), "wallpaper.img").exists());
+            JSONObject prefs = new JSONObject();
+            prefs.put("sounds", prefBool("sounds", true));
+            prefs.put("effects", prefBool("effects", true));
+            prefs.put("glow", prefBool("glow", true));
+            o.put("prefs", prefs);
+
+            List<String> storedOrder = savedWheelOrder();
+            if (storedOrder == null) storedOrder = defaultWheelOrder();
+            JSONArray orderArr = new JSONArray();
+            for (String pkg : storedOrder) orderArr.put(pkg);
+            o.put("order", orderArr);
+
+            Set<String> hidden = savedHidden();
+            Set<String> wheel = wheelPkgs;
+            List<String> order = wheelOrderList;
+            List<AppEntry> snap = appsSnapshot;
+            List<AppEntry> ordered = new ArrayList<>();
+            Set<String> added = new HashSet<>();
+            for (String pkg : order) {
+                for (AppEntry e : snap) {
+                    if (e.pkg.equals(pkg) && added.add(pkg)) {
+                        ordered.add(e);
+                        break;
+                    }
+                }
+            }
+            for (AppEntry e : snap) if (added.add(e.pkg)) ordered.add(e);
+            JSONArray arr = new JSONArray();
+            for (AppEntry e : ordered) {
+                JSONObject a = new JSONObject();
+                a.put("pkg", e.pkg);
+                a.put("label", e.label);
+                a.put("type", typeFor(e.pkg));
+                boolean w = wheel.contains(e.pkg);
+                a.put("wheel", w);
+                a.put("hidden", hidden.contains(e.pkg));
+                a.put("order", w ? order.indexOf(e.pkg) : -1);
+                arr.put(a);
+            }
+            o.put("apps", arr);
+        } catch (Exception ignored) {
+        }
+        return o;
+    }
+
+    public void phoneRemote(final String cmd) {
+        runOnUiThread(new Runnable() {
+            @Override public void run() { handleRemoteOnUi(cmd); }
+        });
+    }
+
+    private void handleRemoteOnUi(String cmd) {
+        if ("volup".equals(cmd) || "voldown".equals(cmd)) {
+            AudioManager am = (AudioManager) getSystemService(AUDIO_SERVICE);
+            if (am != null) {
+                am.adjustStreamVolume(AudioManager.STREAM_MUSIC,
+                        "volup".equals(cmd) ? AudioManager.ADJUST_RAISE : AudioManager.ADJUST_LOWER,
+                        AudioManager.FLAG_SHOW_UI);
+            }
+            return;
+        }
+        int key = -1;
+        if ("up".equals(cmd)) key = KeyEvent.KEYCODE_DPAD_UP;
+        else if ("down".equals(cmd)) key = KeyEvent.KEYCODE_DPAD_DOWN;
+        else if ("left".equals(cmd)) key = KeyEvent.KEYCODE_DPAD_LEFT;
+        else if ("right".equals(cmd)) key = KeyEvent.KEYCODE_DPAD_RIGHT;
+        else if ("ok".equals(cmd)) key = KeyEvent.KEYCODE_DPAD_CENTER;
+        else if ("back".equals(cmd)) key = KeyEvent.KEYCODE_BACK;
+        else if ("home".equals(cmd)) key = KeyEvent.KEYCODE_HOME;
+        if (key < 0) return;
+        if (key == KeyEvent.KEYCODE_HOME) {
+            if (!isForeground) {
+                try {
+                    Intent hi = new Intent(this, MainActivity.class);
+                    hi.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK
+                            | Intent.FLAG_ACTIVITY_SINGLE_TOP
+                            | Intent.FLAG_ACTIVITY_REORDER_TO_FRONT);
+                    startActivity(hi);
+                } catch (Exception e) {
+                    injectKeyGlobal(KeyEvent.KEYCODE_HOME);
+                }
+            }
+            return;
+        }
+        if (isForeground) {
+            long now = SystemClock.uptimeMillis();
+            dispatchKeyEvent(new KeyEvent(now, now, KeyEvent.ACTION_DOWN, key, 0));
+            dispatchKeyEvent(new KeyEvent(now, now, KeyEvent.ACTION_UP, key, 0));
+        } else {
+            injectKeyGlobal(key);
+        }
+    }
+
+    /** Control other apps while they are in the foreground (needs root). */
+    private void injectKeyGlobal(final int keyCode) {
+        new Thread(new Runnable() {
+            @Override public void run() {
+                try {
+                    Process p = Runtime.getRuntime().exec(
+                            new String[]{"su", "-c", "input keyevent " + keyCode});
+                    p.waitFor();
+                } catch (Exception ignored) {
+                }
+            }
+        }, "phone-key").start();
+    }
+
+    public void phoneLaunch(final String pkg) {
+        runOnUiThread(new Runnable() {
+            @Override public void run() { launch(pkg); }
+        });
+    }
+
+    public void phoneSetWheelConfig(final JSONArray order, final JSONArray hidden) {
+        SharedPreferences.Editor ed = getSharedPreferences(PREFS_WHEEL, MODE_PRIVATE).edit();
+        if (order != null) ed.putString("order", order.toString());
+        if (hidden != null) ed.putString("hidden", hidden.toString());
+        ed.apply();
+        runOnUiThread(new Runnable() {
+            @Override public void run() { buildWheel(); }
+        });
+    }
+
+    public void phoneSetPrefs(JSONObject o) {
+        SharedPreferences.Editor ed = getSharedPreferences(PREFS_UI, MODE_PRIVATE).edit();
+        if (o.has("sounds")) ed.putBoolean("sounds", o.optBoolean("sounds", true));
+        if (o.has("effects")) ed.putBoolean("effects", o.optBoolean("effects", true));
+        if (o.has("glow")) ed.putBoolean("glow", o.optBoolean("glow", true));
+        ed.apply();
+        runOnUiThread(new Runnable() {
+            @Override public void run() { applyPrefs(); }
+        });
+    }
+
+    public void phoneReloadWallpaper() {
+        runOnUiThread(new Runnable() {
+            @Override public void run() {
+                if (bg != null) bg.reloadWallpaper();
+            }
+        });
+    }
+
+    public boolean hasStoragePermission() {
+        return checkSelfPermission(android.Manifest.permission.WRITE_EXTERNAL_STORAGE)
+                == PackageManager.PERMISSION_GRANTED
+                && checkSelfPermission(android.Manifest.permission.READ_EXTERNAL_STORAGE)
+                == PackageManager.PERMISSION_GRANTED;
+    }
+
+    public void phoneRequestStoragePermission() {
+        runOnUiThread(new Runnable() {
+            @Override public void run() {
+                if (!hasStoragePermission()) {
+                    requestPermissions(new String[]{
+                            android.Manifest.permission.WRITE_EXTERNAL_STORAGE,
+                            android.Manifest.permission.READ_EXTERNAL_STORAGE}, 42);
+                }
+            }
+        });
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+        if (requestCode == 42) {
+            boolean ok = grantResults.length > 0
+                    && grantResults[0] == PackageManager.PERMISSION_GRANTED;
+            Toast.makeText(this, ok ? "已获得存储权限，可再次上传 Kodi 列表"
+                    : "未授予存储权限", Toast.LENGTH_LONG).show();
+        }
+    }
+
+    public void phoneSystemAction(final String action) {
+        runOnUiThread(new Runnable() {
+            @Override public void run() {
+                if ("settings".equals(action)) openSettings();
+                else if ("network".equals(action)) openNetwork();
+                else if ("cast".equals(action)) openCast();
+                else if ("power_off".equals(action)) powerOff();
+                else if ("reboot".equals(action)) rebootDevice();
+            }
+        });
+    }
+
+    private void rebootDevice() {
+        Toast.makeText(this, "正在重启…", Toast.LENGTH_SHORT).show();
+        new Thread(new Runnable() {
+            @Override public void run() {
+                try {
+                    Process p = Runtime.getRuntime().exec(new String[]{"su", "-c", "reboot"});
+                    int code = p.waitFor();
+                    if (code != 0) failPowerOff();
+                } catch (Exception e) {
+                    failPowerOff();
+                }
+            }
+        }, "reboot").start();
     }
 
     /* ================= power confirm dialog ================= */
@@ -811,6 +1253,7 @@ public class MainActivity extends Activity {
                     @Override public void run() {
                         allApps.clear();
                         allApps.addAll(found);
+                        appsSnapshot = Collections.unmodifiableList(new ArrayList<>(found));
                         buildWheel();
                         if (overlay != null) {
                             buildOverlayList();
@@ -836,32 +1279,73 @@ public class MainActivity extends Activity {
         return null;
     }
 
+    private List<String> defaultWheelOrder() {
+        List<String> order = new ArrayList<>();
+        for (String[] p : PRIORITY) if (!order.contains(p[0])) order.add(p[0]);
+        for (AppEntry e : appsSnapshot) if (!order.contains(e.pkg)) order.add(e.pkg);
+        return order;
+    }
+
+    private List<String> savedWheelOrder() {
+        String s = getSharedPreferences(PREFS_WHEEL, MODE_PRIVATE).getString("order", null);
+        if (s == null) return null;
+        try {
+            JSONArray a = new JSONArray(s);
+            List<String> out = new ArrayList<>();
+            for (int i = 0; i < a.length(); i++) out.add(a.optString(i));
+            return out;
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    private Set<String> savedHidden() {
+        Set<String> out = new HashSet<>();
+        String s = getSharedPreferences(PREFS_WHEEL, MODE_PRIVATE).getString("hidden", null);
+        if (s == null) return out;
+        try {
+            JSONArray a = new JSONArray(s);
+            for (int i = 0; i < a.length(); i++) out.add(a.optString(i));
+        } catch (Exception ignored) {
+        }
+        return out;
+    }
+
     private void buildWheel() {
+        List<AppEntry> apps = appsSnapshot;
+        LinkedHashMap<String, AppEntry> map = new LinkedHashMap<>();
+        for (AppEntry e : apps) map.put(e.pkg, e);
+        Set<String> hidden = savedHidden();
+        List<String> order = savedWheelOrder();
+        if (order == null) order = defaultWheelOrder();
+
         List<CarouselView.Item> items = new ArrayList<>();
         CarouselView.Item all = new CarouselView.Item("全部应用", null, null, "▦", true);
         all.type = "应用库";
         items.add(all);
-        for (String[] p : PRIORITY) {
+        List<String> wheel = new ArrayList<>();
+        Set<String> used = new HashSet<>();
+        for (String pkg : order) {
             if (items.size() >= MAX_WHEEL) break;
-            AppEntry e = findApp(p[0]);
-            if (e != null) {
-                CarouselView.Item it = new CarouselView.Item(e.label, e.pkg, e.icon, null, false);
-                it.type = typeFor(e.pkg);
-                items.add(it);
-            }
+            AppEntry e = map.get(pkg);
+            if (e == null || hidden.contains(pkg) || used.contains(pkg)) continue;
+            CarouselView.Item it = new CarouselView.Item(e.label, e.pkg, e.icon, null, false);
+            it.type = typeFor(e.pkg);
+            items.add(it);
+            wheel.add(pkg);
+            used.add(pkg);
         }
-        for (AppEntry e : allApps) {
+        for (AppEntry e : apps) {
             if (items.size() >= MAX_WHEEL) break;
-            boolean dup = false;
-            for (CarouselView.Item it : items) {
-                if (e.pkg.equals(it.pkg)) { dup = true; break; }
-            }
-            if (!dup) {
-                CarouselView.Item it = new CarouselView.Item(e.label, e.pkg, e.icon, null, false);
-                it.type = typeFor(e.pkg);
-                items.add(it);
-            }
+            if (hidden.contains(e.pkg) || used.contains(e.pkg)) continue;
+            CarouselView.Item it = new CarouselView.Item(e.label, e.pkg, e.icon, null, false);
+            it.type = typeFor(e.pkg);
+            items.add(it);
+            wheel.add(e.pkg);
+            used.add(e.pkg);
         }
+        wheelOrderList = Collections.unmodifiableList(wheel);
+        wheelPkgs = new HashSet<>(wheel);
         carousel.setItems(items);
         updateStats();
     }
@@ -1045,7 +1529,9 @@ public class MainActivity extends Activity {
 
     @Override
     public void onBackPressed() {
-        if (powerOverlay != null && powerOverlay.getVisibility() == View.VISIBLE) {
+        if (phoneOverlay != null && phoneOverlay.getVisibility() == View.VISIBLE) {
+            hidePhoneLink();
+        } else if (powerOverlay != null && powerOverlay.getVisibility() == View.VISIBLE) {
             hidePowerDialog();
         } else if (overlay != null && overlay.getVisibility() == View.VISIBLE) {
             overlay.setVisibility(View.GONE);
@@ -1061,6 +1547,10 @@ public class MainActivity extends Activity {
     public boolean dispatchKeyEvent(KeyEvent event) {
         if (event.getAction() == KeyEvent.ACTION_DOWN
                 && event.getKeyCode() == KeyEvent.KEYCODE_BACK) {
+            if (phoneOverlay != null && phoneOverlay.getVisibility() == View.VISIBLE) {
+                hidePhoneLink();
+                return true;
+            }
             if (powerOverlay != null && powerOverlay.getVisibility() == View.VISIBLE) {
                 hidePowerDialog();
                 return true;
@@ -1085,6 +1575,7 @@ public class MainActivity extends Activity {
     @Override
     protected void onResume() {
         super.onResume();
+        isForeground = true;
         hideSystemUi();
         updateClock();
         if (bg != null) bg.resume();
@@ -1092,7 +1583,10 @@ public class MainActivity extends Activity {
             carousel.resume();
             carousel.requestFocus();
         }
-        startGlow();
+        applyPrefs();
+        if (phoneServer == null || !phoneServer.isRunning()) {
+            phoneServer = PhoneServer.start(this);
+        }
         updateStats();
         // Re-scan installed apps so installs/uninstalls show up without a full restart
         loadAppsAsync();
@@ -1103,9 +1597,18 @@ public class MainActivity extends Activity {
     @Override
     protected void onPause() {
         super.onPause();
+        isForeground = false;
         if (bg != null) bg.pause();
         if (carousel != null) carousel.pause();
         if (glow != null) glow.stopBreathing();
         handler.removeCallbacks(ticker);
+    }
+
+    @Override
+    protected void onDestroy() {
+        super.onDestroy();
+        PhoneServer.stop();
+        phoneServer = null;
+        if (sInstance == this) sInstance = null;
     }
 }

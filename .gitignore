@@ -1,5 +1,6 @@
 # build outputs
 launcher/build/
+phone/build/
 *.apk
 *.idsig
 *.keystore

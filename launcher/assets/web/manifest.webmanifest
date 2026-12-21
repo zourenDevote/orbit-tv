@@ -1,0 +1,11 @@
+{
+  "name": "ORBIT TV 手机控制",
+  "short_name": "ORBIT 遥控",
+  "start_url": "./",
+  "display": "standalone",
+  "background_color": "#040A12",
+  "theme_color": "#040A12",
+  "icons": [
+    { "src": "icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" }
+  ]
+}

@@ -30,6 +30,7 @@ public class HexBackgroundView extends View {
     private final Path cornerPath = new Path();
 
     private Bitmap staticLayer;
+    private Bitmap wallpaperBmp;
     private float u = 1f;
 
     public HexBackgroundView(Context c) {
@@ -109,9 +110,16 @@ public class HexBackgroundView extends View {
         staticLayer = Bitmap.createBitmap(bw, bh, Bitmap.Config.ARGB_8888);
         Canvas c = new Canvas(staticLayer);
         c.scale(bw / (float) w, bh / (float) h);
-        c.drawRect(0, 0, w, h, bgPaint);
-        c.drawRect(0, 0, w, h, glowTeal);
-        c.drawRect(0, 0, w, h, glowGold);
+        if (loadWallpaper()) {
+            drawWallpaperCover(c, w, h);
+            Paint scrim = new Paint();
+            scrim.setColor(0x99040A14);
+            c.drawRect(0, 0, w, h, scrim);
+        } else {
+            c.drawRect(0, 0, w, h, bgPaint);
+            c.drawRect(0, 0, w, h, glowTeal);
+            c.drawRect(0, 0, w, h, glowGold);
+        }
         c.drawPath(hexPath, hexPaint);
         c.drawPath(cornerPath, cornerPaint);
 
@@ -134,6 +142,53 @@ public class HexBackgroundView extends View {
             sparkPaint.setAlpha((int) (255 * a));
             c.drawCircle(x, y, r, sparkPaint);
         }
+    }
+
+    private boolean loadWallpaper() {
+        if (wallpaperBmp != null) return true;
+        java.io.File f = new java.io.File(getContext().getFilesDir(), "wallpaper.img");
+        if (!f.exists()) return false;
+        try {
+            android.graphics.BitmapFactory.Options bounds = new android.graphics.BitmapFactory.Options();
+            bounds.inJustDecodeBounds = true;
+            android.graphics.BitmapFactory.decodeFile(f.getAbsolutePath(), bounds);
+            int sample = 1;
+            while ((bounds.outWidth / sample) > 2560 || (bounds.outHeight / sample) > 2560) sample *= 2;
+            android.graphics.BitmapFactory.Options opts = new android.graphics.BitmapFactory.Options();
+            opts.inSampleSize = sample;
+            opts.inPreferredConfig = Bitmap.Config.ARGB_8888;
+            wallpaperBmp = android.graphics.BitmapFactory.decodeFile(f.getAbsolutePath(), opts);
+            return wallpaperBmp != null;
+        } catch (Exception e) {
+            wallpaperBmp = null;
+            return false;
+        }
+    }
+
+    private void drawWallpaperCover(Canvas c, int w, int h) {
+        int iw = wallpaperBmp.getWidth(), ih = wallpaperBmp.getHeight();
+        if (iw <= 0 || ih <= 0) return;
+        float scale = Math.max(w / (float) iw, h / (float) ih);
+        float sw = w / scale, sh = h / scale;
+        float sx = (iw - sw) / 2f, sy = (ih - sh) / 2f;
+        android.graphics.Rect src = new android.graphics.Rect(
+                (int) sx, (int) sy, (int) (sx + sw), (int) (sy + sh));
+        android.graphics.Rect dst = new android.graphics.Rect(0, 0, w, h);
+        Paint bp = new Paint(Paint.FILTER_BITMAP_FLAG);
+        c.drawBitmap(wallpaperBmp, src, dst, bp);
+    }
+
+    /** Reload (or clear) the custom wallpaper uploaded from the phone page. */
+    public void reloadWallpaper() {
+        if (wallpaperBmp != null) {
+            wallpaperBmp.recycle();
+            wallpaperBmp = null;
+        }
+        if (staticLayer != null) {
+            staticLayer.recycle();
+            staticLayer = null;
+        }
+        invalidate();
     }
 
     private final Paint blitPaint = new Paint(Paint.FILTER_BITMAP_FLAG);

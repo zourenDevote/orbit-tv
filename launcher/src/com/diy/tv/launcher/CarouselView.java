@@ -98,6 +98,8 @@ public class CarouselView extends View {
     private SoundPool soundPool;
     private int sTick, sSelect, sLaunch, sPanel, sPower;
     private final Handler soundHandler = new Handler(Looper.getMainLooper());
+    private volatile boolean soundsEnabled = true;
+    private volatile boolean effectsEnabled = true;
 
     private final Typeface serif = Typeface.create(Typeface.SERIF, Typeface.BOLD);
 
@@ -151,11 +153,21 @@ public class CarouselView extends View {
     }
 
     private void play(int id, float vol) {
+        if (!soundsEnabled) return;
         if (soundPool == null || id == 0) return;
         try {
             soundPool.play(id, vol, vol, 1, 0, 1f);
         } catch (Exception ignored) {
         }
+    }
+
+    public void setUiSoundsEnabled(boolean on) {
+        soundsEnabled = on;
+    }
+
+    public void setEffectsEnabled(boolean on) {
+        effectsEnabled = on;
+        if (!on && fxAnimator != null) fxAnimator.cancel();
     }
 
     public void setItems(List<Item> newItems) {
@@ -216,6 +228,7 @@ public class CarouselView extends View {
 
     /** On-demand ambient: animate for 2s after interaction, then freeze (CPU ~0). */
     public void kick() {
+        if (!effectsEnabled) return;
         if (ambientAnimator != null && ambientAnimator.isRunning()) {
             ambientAnimator.cancel();
         }
@@ -293,6 +306,7 @@ public class CarouselView extends View {
 
     /** One-shot 750ms FX over the selected node: gold sweep + burst hex. */
     private void startFx() {
+        if (!effectsEnabled) return;
         if (fxAnimator != null) fxAnimator.cancel();
         sweepP = 0f;
         burstP = 0f;
