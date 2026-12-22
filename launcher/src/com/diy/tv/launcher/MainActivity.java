@@ -118,6 +118,8 @@ public class MainActivity extends Activity {
     private View focusBeforePhone;
 
     private volatile boolean isForeground = false;
+    private volatile String lastLaunchedPkg;
+    private volatile String keyEventDev;
     private volatile List<AppEntry> appsSnapshot = Collections.emptyList();
     private volatile Set<String> wheelPkgs = Collections.emptySet();
     private volatile List<String> wheelOrderList = Collections.emptyList();
@@ -872,7 +874,7 @@ public class MainActivity extends Activity {
             o.put("temp", socTemp());
             o.put("mem", memoryPct());
             o.put("storage", storagePct());
-            o.put("version", "0.3");
+            o.put("version", "0.4");
             o.put("build", "08");
             o.put("wallpaper", new File(getFilesDir(), "wallpaper.img").exists());
             JSONObject prefs = new JSONObject();
@@ -946,6 +948,7 @@ public class MainActivity extends Activity {
         else if ("home".equals(cmd)) key = KeyEvent.KEYCODE_HOME;
         if (key < 0) return;
         if (key == KeyEvent.KEYCODE_HOME) {
+            lastLaunchedPkg = null;
             if (!isForeground) {
                 try {
                     Intent hi = new Intent(this, MainActivity.class);
@@ -963,9 +966,115 @@ public class MainActivity extends Activity {
             long now = SystemClock.uptimeMillis();
             dispatchKeyEvent(new KeyEvent(now, now, KeyEvent.ACTION_DOWN, key, 0));
             dispatchKeyEvent(new KeyEvent(now, now, KeyEvent.ACTION_UP, key, 0));
+        } else if ("org.xbmc.kodi".equals(lastLaunchedPkg)) {
+            // Kodi's JSON-RPC is ~4 ms vs ~140 ms for raw input injection
+            kodiInput(cmd, key);
         } else {
             injectKeyGlobal(key);
         }
+    }
+
+    /** Fast path for Kodi: Input.Up / Down / Left / Right / Select / Back on port 8080. */
+    private void kodiInput(final String cmd, final int fallbackKey) {
+        new Thread(new Runnable() {
+            @Override public void run() {
+                boolean ok = false;
+                try {
+                    String method = null;
+                    if ("up".equals(cmd)) method = "Input.Up";
+                    else if ("down".equals(cmd)) method = "Input.Down";
+                    else if ("left".equals(cmd)) method = "Input.Left";
+                    else if ("right".equals(cmd)) method = "Input.Right";
+                    else if ("ok".equals(cmd)) method = "Input.Select";
+                    else if ("back".equals(cmd)) method = "Input.Back";
+                    if (method != null) {
+                        java.net.HttpURLConnection c = (java.net.HttpURLConnection)
+                                new java.net.URL("http://127.0.0.1:8080/jsonrpc").openConnection();
+                        c.setConnectTimeout(300);
+                        c.setReadTimeout(800);
+                        c.setRequestMethod("POST");
+                        c.setDoOutput(true);
+                        c.setRequestProperty("Content-Type", "application/json");
+                        String body = "{\"jsonrpc\":\"2.0\",\"method\":\"" + method + "\",\"id\":1}";
+                        java.io.OutputStream os = c.getOutputStream();
+                        os.write(body.getBytes("UTF-8"));
+                        os.close();
+                        if (c.getResponseCode() == 200) {
+                            java.io.InputStream is = c.getInputStream();
+                            byte[] buf = new byte[256];
+                            int n = is.read(buf);
+                            is.close();
+                            if (n > 0) {
+                                String resp = new String(buf, 0, n, "UTF-8");
+                                ok = resp.contains("\"result\"");
+                            }
+                        }
+                        c.disconnect();
+                    }
+                } catch (Exception ignored) {
+                }
+                if (!ok) injectKeyGlobal(fallbackKey);
+            }
+        }, "kodi-input").start();
+    }
+
+    /** Linux input key code for the aml_keypad device (0 if unknown). */
+    private static int linuxKeyCode(int keyCode) {
+        switch (keyCode) {
+            case KeyEvent.KEYCODE_DPAD_UP: return 103;     // KEY_UP
+            case KeyEvent.KEYCODE_DPAD_DOWN: return 108;   // KEY_DOWN
+            case KeyEvent.KEYCODE_DPAD_LEFT: return 105;   // KEY_LEFT
+            case KeyEvent.KEYCODE_DPAD_RIGHT: return 106;  // KEY_RIGHT
+            case KeyEvent.KEYCODE_DPAD_CENTER:
+            case KeyEvent.KEYCODE_ENTER: return 28;        // KEY_ENTER
+            case KeyEvent.KEYCODE_BACK: return 158;        // KEY_BACK
+            case KeyEvent.KEYCODE_HOME: return 102;        // KEY_HOME
+            default: return 0;
+        }
+    }
+
+    /** Locate the primary keypad event node: aml_keypad > gpio-keys > any *keypad. */
+    private String keyEventDev() {
+        if (keyEventDev != null) return keyEventDev;
+        String best = null;
+        int bestScore = 0;
+        try {
+            java.io.BufferedReader r = new java.io.BufferedReader(
+                    new java.io.FileReader("/proc/bus/input/devices"));
+            String line;
+            String name = "";
+            String handlers = "";
+            while (true) {
+                line = r.readLine();
+                if (line == null || line.trim().isEmpty()) {
+                    if (!name.isEmpty()) {
+                        int score = 0;
+                        if (name.contains("aml_keypad")) score = 3;
+                        else if (name.contains("gpio-keys")) score = 2;
+                        else if (name.contains("keypad")) score = 1;
+                        if (score > bestScore) {
+                            java.util.regex.Matcher m = java.util.regex.Pattern
+                                    .compile("event(\\d+)").matcher(handlers);
+                            if (m.find()) {
+                                best = "/dev/input/event" + m.group(1);
+                                bestScore = score;
+                            }
+                        }
+                    }
+                    name = "";
+                    handlers = "";
+                    if (line == null) break;
+                } else if (line.startsWith("N: Name=")) {
+                    name = line;
+                } else if (line.startsWith("H: Handlers=")) {
+                    handlers = line;
+                }
+            }
+            r.close();
+        } catch (Exception ignored) {
+        }
+        keyEventDev = best != null ? best : "/dev/input/event1";
+        return keyEventDev;
     }
 
     /* ---- one persistent root shell: SuperSU asks once, then keys reuse it ---- */
@@ -1025,12 +1134,20 @@ public class MainActivity extends Activity {
     private void injectKeyGlobal(final int keyCode) {
         new Thread(new Runnable() {
             @Override public void run() {
-                rootCommand("input keyevent " + keyCode);
+                int code = linuxKeyCode(keyCode);
+                if (code > 0) {
+                    String dev = keyEventDev();
+                    rootCommand("sendevent " + dev + " 1 " + code + " 1; sendevent " + dev
+                            + " 1 " + code + " 0; sendevent " + dev + " 0 0 0");
+                } else {
+                    rootCommand("input keyevent " + keyCode);
+                }
             }
         }, "phone-key").start();
     }
 
     public void phoneLaunch(final String pkg) {
+        lastLaunchedPkg = pkg;
         runOnUiThread(new Runnable() {
             @Override public void run() { launch(pkg); }
         });
@@ -1612,6 +1729,7 @@ public class MainActivity extends Activity {
     protected void onResume() {
         super.onResume();
         isForeground = true;
+        lastLaunchedPkg = null;
         hideSystemUi();
         updateClock();
         if (bg != null) bg.resume();

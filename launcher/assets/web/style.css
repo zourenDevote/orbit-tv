@@ -7,6 +7,7 @@
   --hex:polygon(50% 0,93% 25%,93% 75%,50% 100%,7% 75%,7% 25%);
 }
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+button{touch-action:manipulation}
 html,body{height:100%;margin:0}
 body{
   background:radial-gradient(1200px 800px at 50% 10%,#0a1626 0%,#03070d 65%);

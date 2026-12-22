@@ -20,6 +20,14 @@ ORBIT TV 在电视端内置了一个局域网 HTTP 服务（`PhoneServer.java`�
 | 媒体 | 上传壁纸（自动压缩为 ≤1920×1080 JPEG）、恢复默认背景；上传 M3U 替换 Kodi 播放列表 |
 | 设置 | 温度/内存/存储；桌面音效、流光动效、呼吸光开关；网络/投屏/系统设置；关机/重启 |
 
+## 响应速度（v0.4）
+
+- HTTP 服务支持 **keep-alive**：手机页的连续小请求复用同一个 TCP 连接（空闲 10 秒关闭）
+- **Kodi 快速路径**：从手机启动 Kodi 后，方向/OK/返回直接通过 Kodi JSON-RPC（`http://127.0.0.1:8080/jsonrpc` 的 `Input.*`，实测约 4ms），不经过 root
+- **其它 App**：root shell 直接 `sendevent /dev/input/eventX` 写入按键事件（DOWN/UP/SYN 三连，约 140ms），替代原先每键启动一次 `input keyevent` 进程（实测约 850ms）
+- 桌面内遥控仍然直接派发按键，不需要 root
+- 手机键盘事件实测：旧版 `input keyevent` 0.85s/次；`sendevent` 0.14s/次；Kodi JSON-RPC 0.004s/次
+
 ## 服务端实现
 
 - `PhoneServer.java`：纯 Java `ServerSocket` HTTP/1.1 服务，端口 `8790–8799`（被占用则顺延）；最多 4 个 worker 线程
@@ -50,7 +58,7 @@ ORBIT TV 在电视端内置了一个局域网 HTTP 服务（`PhoneServer.java`�
 
 ## 权限与限制
 
-- **遥控**：桌面在前台时直接向 Activity 派发按键，不需要 root；其它 App（如 Kodi）在前台时，普通应用无法注入按键，会通过一个**持久 root shell** 执行 `input keyevent`。SuperSU 首次弹窗时勾选「记住选择」并允许即可，之后所有按键复用同一个 shell，不再重复询问；若拒绝，8 秒内不会再次弹窗以免刷屏
+- **遥控**：桌面在前台时直接向 Activity 派发按键，不需要 root；其它 App（如 Kodi）在前台时走持久 root shell（Kodi 走 JSON-RPC 更快，见上）。SuperSU 建议设置：**默认操作 = 授权**（或单独给 ORBIT TV 授权），并关闭「重新验证」（否则每次重装/升级都会重新询问）；本机已按此设置，实测 Kodi 内遥控无弹窗
 - **主页**：通过拉起 `MainActivity` 实现，不需要 root
 - **Kodi 列表**：写入 `/storage/emulated/0/iptv-unicom.m3u`，首次上传时电视会弹出「存储」权限请求，允许后重试；需把 Kodi PVR IPTV Simple 的 `m3uPath` 指向该文件，上传后重启 Kodi 生效
 - **电源/重启**：复用同一个 root shell 执行 `reboot` / `reboot -p`，需要 root 授权

@@ -129,7 +129,7 @@ public class PhoneServer {
                 return t;
             }
         };
-        workers = Executors.newFixedThreadPool(4, daemon);
+        workers = Executors.newCachedThreadPool(daemon);
         running = true;
         Thread accept = new Thread(new Runnable() {
             @Override public void run() {
@@ -323,51 +323,57 @@ public class PhoneServer {
 
     private void handle(Socket sock) {
         try {
-            sock.setSoTimeout(15000);
+            // keep-alive: the phone page sends many tiny remote requests over one TCP connection
+            sock.setSoTimeout(10000);
             InputStream in = new BufferedInputStream(sock.getInputStream());
             OutputStream out = sock.getOutputStream();
-            String req = readLine(in);
-            if (req == null) return;
-            String[] parts = req.split(" ");
-            if (parts.length < 3) return;
-            String method = parts[0].toUpperCase(Locale.ROOT);
-            String rawPath = parts[1];
-            int qi = rawPath.indexOf('?');
-            String path = qi >= 0 ? rawPath.substring(0, qi) : rawPath;
-            Map<String, String> headers = new HashMap<>();
-            String line;
-            while ((line = readLine(in)) != null && !line.isEmpty()) {
-                int c = line.indexOf(':');
-                if (c > 0) headers.put(line.substring(0, c).trim().toLowerCase(Locale.ROOT),
-                        line.substring(c + 1).trim());
+            while (true) {
+                String req = readLine(in);
+                if (req == null) break;
+                if (req.isEmpty()) continue;
+                String[] parts = req.split(" ");
+                if (parts.length < 3) break;
+                String method = parts[0].toUpperCase(Locale.ROOT);
+                String rawPath = parts[1];
+                int qi = rawPath.indexOf('?');
+                String path = qi >= 0 ? rawPath.substring(0, qi) : rawPath;
+                Map<String, String> headers = new HashMap<>();
+                String line;
+                while ((line = readLine(in)) != null && !line.isEmpty()) {
+                    int c = line.indexOf(':');
+                    if (c > 0) headers.put(line.substring(0, c).trim().toLowerCase(Locale.ROOT),
+                            line.substring(c + 1).trim());
+                }
+                int len = 0;
+                try {
+                    String cl = headers.get("content-length");
+                    if (cl != null) len = Integer.parseInt(cl);
+                } catch (Exception ignored) {
+                }
+                if (len < 0 || len > MAX_BODY) {
+                    writeResponse(out, text(413, "Payload too large"), false);
+                    break;
+                }
+                byte[] body = new byte[len];
+                int off = 0;
+                while (off < len) {
+                    int n = in.read(body, off, len - off);
+                    if (n < 0) break;
+                    off += n;
+                }
+                Resp resp;
+                try {
+                    resp = route(method, path, headers, body);
+                } catch (Exception e) {
+                    Log.w(TAG, "route failed: " + path, e);
+                    resp = text(500, "Server error");
+                }
+                boolean keep = !"close".equalsIgnoreCase(headers.get("connection"));
+                writeResponse(out, resp, keep);
+                if (!keep) break;
             }
-            int len = 0;
-            try {
-                String cl = headers.get("content-length");
-                if (cl != null) len = Integer.parseInt(cl);
-            } catch (Exception ignored) {
-            }
-            if (len < 0 || len > MAX_BODY) {
-                writeResponse(out, text(413, "Payload too large"));
-                return;
-            }
-            byte[] body = new byte[len];
-            int off = 0;
-            while (off < len) {
-                int n = in.read(body, off, len - off);
-                if (n < 0) break;
-                off += n;
-            }
-            Resp resp;
-            try {
-                resp = route(method, path, headers, body);
-            } catch (Exception e) {
-                Log.w(TAG, "route failed: " + path, e);
-                resp = text(500, "Server error");
-            }
-            writeResponse(out, resp);
-        } catch (Exception e) {
-            Log.w(TAG, "connection error", e);
+        } catch (Exception ignored) {
+            // idle timeout or client closed the socket: normal for keep-alive
         } finally {
             try { sock.close(); } catch (Exception ignored) { }
         }
@@ -561,7 +567,7 @@ public class PhoneServer {
         return new String(b.toByteArray(), StandardCharsets.ISO_8859_1);
     }
 
-    private static void writeResponse(OutputStream out, Resp r) throws IOException {
+    private static void writeResponse(OutputStream out, Resp r, boolean keepAlive) throws IOException {
         String reason;
         switch (r.status) {
             case 200: reason = "OK"; break;
@@ -576,7 +582,8 @@ public class PhoneServer {
         sb.append("HTTP/1.1 ").append(r.status).append(' ').append(reason).append("\r\n");
         sb.append("Content-Type: ").append(r.contentType).append("\r\n");
         sb.append("Content-Length: ").append(r.body.length).append("\r\n");
-        sb.append("Connection: close\r\n");
+        sb.append("Connection: ").append(keepAlive ? "keep-alive" : "close").append("\r\n");
+        if (keepAlive) sb.append("Keep-Alive: timeout=10\r\n");
         sb.append("Cache-Control: no-store\r\n");
         sb.append("X-Content-Type-Options: nosniff\r\n");
         sb.append("Referrer-Policy: no-referrer\r\n");
