@@ -52,6 +52,7 @@ public class CarouselView extends View {
         void onLaunch(Item item);
         void onOpenAll();
         void onRequestQuickPanel();
+        void onRequestIsland();
     }
 
     private static final float DESIGN = 1100f;
@@ -327,8 +328,10 @@ public class CarouselView extends View {
     public boolean onKeyDown(int keyCode, KeyEvent event) {
         switch (keyCode) {
             case KeyEvent.KEYCODE_DPAD_LEFT:
-            case KeyEvent.KEYCODE_DPAD_UP:
                 moveSelection(-1);
+                return true;
+            case KeyEvent.KEYCODE_DPAD_UP:
+                if (listener != null) listener.onRequestIsland();
                 return true;
             case KeyEvent.KEYCODE_DPAD_RIGHT:
                 moveSelection(1);

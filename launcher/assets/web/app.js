@@ -103,6 +103,8 @@
     setToggle('#tgSounds', p.sounds);
     setToggle('#tgEffects', p.effects);
     setToggle('#tgGlow', p.glow);
+    setToggle('#tgIsland', p.island);
+    setToggle('#tgSaver', p.saver);
     const wall = $('#wallPreview');
     const label = $('#wallLabel');
     if (S.wallpaper) {
@@ -389,7 +391,7 @@
   });
 
   /* ---------- settings ---------- */
-  const toggleNames = { sounds: '桌面音效', effects: '流光动效', glow: '呼吸光' };
+  const toggleNames = { sounds: '桌面音效', effects: '流光动效', glow: '呼吸光', island: '灵动岛', saver: '翻页时钟屏保' };
   $$('[data-toggle]').forEach(function (row) {
     row.addEventListener('click', function () {
       if (!S) return;

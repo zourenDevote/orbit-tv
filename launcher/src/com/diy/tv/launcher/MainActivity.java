@@ -117,6 +117,20 @@ public class MainActivity extends Activity {
     private View phoneRotateBtn;
     private View focusBeforePhone;
 
+    private IslandView island;
+    private ScreensaverView saver;
+    private volatile boolean mediaFetching = false;
+    private volatile String mediaTitle = "未在播放";
+    private volatile String mediaArtist = "ORBIT TV";
+    private volatile float mediaProgress = 0f;
+    private volatile boolean mediaPlaying = false;
+    private volatile boolean mediaHas = false;
+    private volatile int mediaPlayerId = -1;
+    private volatile String mediaTime = "--:--";
+    private volatile String mediaTotal = "--:--";
+    private volatile String weatherLabel = "--°C";
+    private volatile long weatherAt = 0L;
+
     private volatile boolean isForeground = false;
     private volatile String lastLaunchedPkg;
     private volatile String keyEventDev;
@@ -187,6 +201,11 @@ public class MainActivity extends Activity {
             @Override public void onRequestQuickPanel() {
                 if (!quickRows.isEmpty()) quickRows.get(0).requestFocus();
             }
+            @Override public void onRequestIsland() {
+                if (island != null && island.getVisibility() == View.VISIBLE) {
+                    island.requestFocus();
+                }
+            }
         });
         FrameLayout.LayoutParams clp = new FrameLayout.LayoutParams(px(1100), px(1100));
         clp.gravity = Gravity.CENTER_HORIZONTAL | Gravity.TOP;
@@ -197,6 +216,25 @@ public class MainActivity extends Activity {
                 if (focused) setHints(WHEEL_HINT);
             }
         });
+
+        island = new IslandView(this);
+        island.setVisibility(prefBool("island", true) ? View.VISIBLE : View.GONE);
+        island.setListener(new IslandView.Listener() {
+            @Override public void onAction(String action) { mediaAction(action); }
+            @Override public void onExit() {
+                if (carousel != null) carousel.requestFocus();
+            }
+            @Override public void onExpandChanged(boolean expanded) { updateIslandHints(); }
+        });
+        island.setOnFocusChangeListener(new View.OnFocusChangeListener() {
+            @Override public void onFocusChange(View v, boolean hasFocus) {
+                if (hasFocus) updateIslandHints();
+            }
+        });
+        FrameLayout.LayoutParams ilp = new FrameLayout.LayoutParams(px(680), px(176));
+        ilp.gravity = Gravity.CENTER_HORIZONTAL | Gravity.TOP;
+        ilp.topMargin = px(46);
+        root.addView(island, ilp);
 
         buildQuickPanel();
 
@@ -213,7 +251,7 @@ public class MainActivity extends Activity {
         root.addView(hints, hlp);
 
         TextView footer = new TextView(this);
-        footer.setText("ORBIT TV  //  BUILD-08  //  HEXTECH CAROUSEL");
+        footer.setText("ORBIT TV  //  BUILD-09  //  HEXTECH CAROUSEL");
         footer.setTextSize(TypedValue.COMPLEX_UNIT_PX, px(12));
         footer.setTypeface(Typeface.SERIF);
         footer.setLetterSpacing(0.3f);
@@ -227,6 +265,13 @@ public class MainActivity extends Activity {
 
         buildPowerOverlay();
         buildPhoneOverlay();
+        saver = new ScreensaverView(this);
+        saver.setVisibility(View.GONE);
+        saver.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) { hideSaver(); }
+        });
+        root.addView(saver, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         phoneServer = PhoneServer.start(this);
         applyPrefs();
 
@@ -355,7 +400,7 @@ public class MainActivity extends Activity {
         LinearLayout storeBox = statBox("STORAGE", storagePct());
         storageView = (TextView) storeBox.getChildAt(1);
         side.addView(storeBox);
-        side.addView(statBox("BUILD", "08"));
+        side.addView(statBox("BUILD", "09"));
         FrameLayout.LayoutParams slp = new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         slp.gravity = Gravity.LEFT | Gravity.CENTER_VERTICAL;
@@ -471,7 +516,293 @@ public class MainActivity extends Activity {
             networkSub.setText(ns);
             networkSub.setTextColor(ns.startsWith("●") ? 0xCC0AC8B9 : MUTED);
         }
+        updateIslandStatus();
     }
+
+    /* ================= island / screensaver / media ================= */
+
+    private final Runnable saverIdleRunnable = new Runnable() {
+        @Override public void run() {
+            if (!isForeground || saverOpen()) return;
+            if (!prefBool("saver", true)) return;
+            if (phoneOverlay != null && phoneOverlay.getVisibility() == View.VISIBLE) return;
+            if (powerOverlay != null && powerOverlay.getVisibility() == View.VISIBLE) return;
+            if (overlay != null && overlay.getVisibility() == View.VISIBLE) return;
+            if (island != null && island.hasFocus()) return;
+            showSaver();
+        }
+    };
+
+    private final Runnable mediaPoll = new Runnable() {
+        @Override public void run() {
+            fetchMedia();
+            handler.postDelayed(this, 5000L);
+        }
+    };
+
+    private final Runnable weatherRunnable = new Runnable() {
+        @Override public void run() {
+            fetchWeather();
+            handler.postDelayed(this, 30 * 60 * 1000L);
+        }
+    };
+
+    private void resetIdleTimer() {
+        handler.removeCallbacks(saverIdleRunnable);
+        if (!isForeground || saverOpen()) return;
+        if (!prefBool("saver", true)) return;
+        handler.postDelayed(saverIdleRunnable, 120_000L);
+    }
+
+    private boolean saverOpen() {
+        return saver != null && saver.getVisibility() == View.VISIBLE;
+    }
+
+    private void showSaver() {
+        if (saver == null || saverOpen()) return;
+        if (island != null) island.collapse();
+        saver.setMedia(mediaTitle, mediaArtist, mediaProgress, mediaPlaying, mediaHas,
+                mediaTime, mediaTotal);
+        saver.setStatus(weatherLabel, socTemp());
+        saver.setVisibility(View.VISIBLE);
+        saver.requestFocus();
+        saver.onShown();
+        handler.removeCallbacks(saverIdleRunnable);
+        if (carousel != null) carousel.playUiSelect();
+    }
+
+    private void hideSaver() {
+        if (!saverOpen()) return;
+        saver.onHidden();
+        saver.setVisibility(View.GONE);
+        if (carousel != null) carousel.requestFocus();
+        resetIdleTimer();
+    }
+
+    private void updateIslandHints() {
+        if (island == null) return;
+        if (island.isExpanded()) setHints("◀ ▶ 选择    ● 执行    返回 收起");
+        else if (island.hasFocus()) setHints("● 展开    返回 轮盘");
+        else setHints(WHEEL_HINT);
+    }
+
+    private void updateIslandStatus() {
+        String temp = socTemp();
+        String vol = volumePct();
+        if (island != null) island.setStatus(weatherLabel, temp, vol);
+        if (saver != null) saver.setStatus(weatherLabel, temp);
+    }
+
+    private String volumePct() {
+        try {
+            AudioManager am = (AudioManager) getSystemService(AUDIO_SERVICE);
+            int cur = am.getStreamVolume(AudioManager.STREAM_MUSIC);
+            int max = am.getStreamMaxVolume(AudioManager.STREAM_MUSIC);
+            return (max > 0 ? cur * 100 / max : 0) + "%";
+        } catch (Exception e) {
+            return "--%";
+        }
+    }
+
+    private void applyMediaToViews() {
+        if (island != null) {
+            island.setMedia(mediaTitle, mediaArtist, mediaProgress, mediaPlaying, mediaHas,
+                    mediaTime, mediaTotal);
+        }
+        if (saver != null && saverOpen()) {
+            saver.setMedia(mediaTitle, mediaArtist, mediaProgress, mediaPlaying, mediaHas,
+                    mediaTime, mediaTotal);
+        }
+        updateIslandStatus();
+    }
+
+    private JSONObject kodiRpc(String method, JSONObject params) {
+        try {
+            java.net.HttpURLConnection c = (java.net.HttpURLConnection)
+                    new java.net.URL("http://127.0.0.1:8080/jsonrpc").openConnection();
+            c.setConnectTimeout(300);
+            c.setReadTimeout(700);
+            c.setRequestMethod("POST");
+            c.setDoOutput(true);
+            c.setRequestProperty("Content-Type", "application/json");
+            JSONObject req = new JSONObject();
+            req.put("jsonrpc", "2.0");
+            req.put("method", method);
+            req.put("id", 1);
+            if (params != null) req.put("params", params);
+            java.io.OutputStream os = c.getOutputStream();
+            os.write(req.toString().getBytes("UTF-8"));
+            os.close();
+            if (c.getResponseCode() != 200) {
+                c.disconnect();
+                return null;
+            }
+            java.io.InputStream in = c.getInputStream();
+            java.io.ByteArrayOutputStream bo = new java.io.ByteArrayOutputStream();
+            byte[] buf = new byte[2048];
+            int n;
+            while ((n = in.read(buf)) > 0) bo.write(buf, 0, n);
+            in.close();
+            c.disconnect();
+            return new JSONObject(new String(bo.toByteArray(), "UTF-8"));
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    private void fetchMedia() {
+        if (mediaFetching) return;
+        mediaFetching = true;
+        new Thread(new Runnable() {
+            @Override public void run() {
+                boolean has = false;
+                String title = "未在播放", artist = "ORBIT TV";
+                float prog = 0f;
+                boolean playing = false;
+                int pid = -1;
+                String tm = "--:--", tt = "--:--";
+                try {
+                    JSONObject resp = kodiRpc("Player.GetActivePlayers", null);
+                    JSONArray players = resp != null ? resp.optJSONArray("result") : null;
+                    if (players != null && players.length() > 0) {
+                        JSONObject first = players.optJSONObject(0);
+                        if (first != null) {
+                            pid = first.optInt("playerid", 0);
+                            JSONObject ip = new JSONObject();
+                            ip.put("playerid", pid);
+                            ip.put("properties", new JSONArray()
+                                    .put("title").put("artist").put("showtitle").put("label"));
+                            JSONObject itemResp = kodiRpc("Player.GetItem", ip);
+                            JSONObject itemRes = itemResp != null ? itemResp.optJSONObject("result") : null;
+                            JSONObject item = itemRes != null ? itemRes.optJSONObject("item") : null;
+                            if (item != null) {
+                                String t = item.optString("title", "");
+                                if (t.isEmpty()) t = item.optString("label", "");
+                                String a = item.optString("artist", "");
+                                if (a.isEmpty()) a = item.optString("showtitle", "");
+                                if (a.isEmpty()) a = "Kodi";
+                                title = t.isEmpty() ? "正在播放" : t;
+                                artist = a;
+                            }
+                            JSONObject pp = new JSONObject();
+                            pp.put("playerid", pid);
+                            pp.put("properties", new JSONArray()
+                                    .put("percentage").put("time").put("totaltime").put("speed"));
+                            JSONObject propResp = kodiRpc("Player.GetProperties", pp);
+                            JSONObject props = propResp != null ? propResp.optJSONObject("result") : null;
+                            if (props != null) {
+                                prog = (float) (props.optDouble("percentage", 0.0) / 100.0);
+                                playing = props.optInt("speed", 1) != 0;
+                                tm = fmtSeconds(props.optJSONObject("time"));
+                                tt = fmtSeconds(props.optJSONObject("totaltime"));
+                            }
+                        }
+                        has = true;
+                    }
+                } catch (Exception ignored) {
+                }
+                mediaHas = has;
+                mediaTitle = title;
+                mediaArtist = artist;
+                mediaProgress = prog;
+                mediaPlaying = playing;
+                mediaPlayerId = pid;
+                mediaTime = tm;
+                mediaTotal = tt;
+                mediaFetching = false;
+                handler.post(new Runnable() {
+                    @Override public void run() { applyMediaToViews(); }
+                });
+            }
+        }, "media-poll").start();
+    }
+
+    private static String fmtSeconds(JSONObject t) {
+        if (t == null) return "--:--";
+        int h = t.optInt("hours", 0), m = t.optInt("minutes", 0), sec = t.optInt("seconds", 0);
+        if (h > 0) return String.format(Locale.ROOT, "%d:%02d:%02d", h, m, sec);
+        return String.format(Locale.ROOT, "%d:%02d", m, sec);
+    }
+
+    private void mediaAction(final String action) {
+        if (!mediaHas || mediaPlayerId < 0) {
+            Toast.makeText(this, "未在播放", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        new Thread(new Runnable() {
+            @Override public void run() {
+                try {
+                    if ("toggle".equals(action)) {
+                        JSONObject params = new JSONObject();
+                        params.put("playerid", mediaPlayerId);
+                        kodiRpc("Player.PlayPause", params);
+                    } else {
+                        JSONObject params = new JSONObject();
+                        params.put("action", "prev".equals(action) ? "previous" : "next");
+                        kodiRpc("Input.ExecuteAction", params);
+                    }
+                } catch (Exception ignored) {
+                }
+                try { Thread.sleep(350); } catch (Exception ignored) { }
+                fetchMedia();
+            }
+        }, "media-action").start();
+    }
+
+    private void fetchWeather() {
+        new Thread(new Runnable() {
+            @Override public void run() {
+                try {
+                    long now = System.currentTimeMillis();
+                    if (weatherAt > 0 && now - weatherAt < 30 * 60 * 1000L) return;
+                    java.net.HttpURLConnection c = (java.net.HttpURLConnection) new java.net.URL(
+                            "https://api.open-meteo.com/v1/forecast?latitude=39.9042&longitude=116.4074"
+                                    + "&current=temperature_2m,weather_code&timezone=Asia%2FShanghai").openConnection();
+                    c.setConnectTimeout(4000);
+                    c.setReadTimeout(5000);
+                    if (c.getResponseCode() != 200) {
+                        c.disconnect();
+                        return;
+                    }
+                    java.io.InputStream in = c.getInputStream();
+                    java.io.ByteArrayOutputStream bo = new java.io.ByteArrayOutputStream();
+                    byte[] buf = new byte[2048];
+                    int n;
+                    while ((n = in.read(buf)) > 0) bo.write(buf, 0, n);
+                    in.close();
+                    c.disconnect();
+                    JSONObject o = new JSONObject(new String(bo.toByteArray(), "UTF-8"));
+                    JSONObject cur = o.optJSONObject("current");
+                    if (cur != null) {
+                        double t = cur.optDouble("temperature_2m", Double.NaN);
+                        int code = cur.optInt("weather_code", 0);
+                        if (!Double.isNaN(t)) {
+                            weatherLabel = weatherText(code) + " " + Math.round(t) + "°C";
+                            weatherAt = now;
+                            handler.post(new Runnable() {
+                                @Override public void run() { updateIslandStatus(); }
+                            });
+                        }
+                    }
+                } catch (Exception ignored) {
+                }
+            }
+        }, "weather-poll").start();
+    }
+
+    private static String weatherText(int code) {
+        if (code == 0) return "晴";
+        if (code <= 3) return code == 1 ? "少云" : (code == 2 ? "多云" : "阴");
+        if (code == 45 || code == 48) return "雾";
+        if (code >= 51 && code <= 67) return "雨";
+        if (code >= 71 && code <= 77) return "雪";
+        if (code >= 80 && code <= 82) return "阵雨";
+        if (code >= 85 && code <= 86) return "阵雪";
+        if (code >= 95) return "雷雨";
+        return "多云";
+    }
+
+    /* ================= phone control ================= */
 
     /* ================= system quick panel ================= */
 
@@ -508,6 +839,9 @@ public class MainActivity extends Activity {
         });
         addQuickItem("投", "投屏", "无线显示", new Runnable() {
             @Override public void run() { openCast(); }
+        });
+        addQuickItem("屏", "屏保", "翻页时钟", new Runnable() {
+            @Override public void run() { showSaver(); }
         });
         addQuickItem("电", "电源", "关机 / 重启", new Runnable() {
             @Override public void run() { showPowerDialog(); }
@@ -685,6 +1019,14 @@ public class MainActivity extends Activity {
         if (glow != null) {
             if (glowOn) glow.startBreathing();
             else glow.stopBreathing();
+        }
+        boolean islandOn = prefBool("island", true);
+        if (island != null) {
+            island.setVisibility(islandOn ? View.VISIBLE : View.GONE);
+            if (!islandOn && island.hasFocus() && carousel != null) carousel.requestFocus();
+        }
+        if (!prefBool("saver", true)) {
+            handler.removeCallbacks(saverIdleRunnable);
         }
     }
 
@@ -874,13 +1216,15 @@ public class MainActivity extends Activity {
             o.put("temp", socTemp());
             o.put("mem", memoryPct());
             o.put("storage", storagePct());
-            o.put("version", "0.4");
+            o.put("version", "0.5");
             o.put("build", "08");
             o.put("wallpaper", new File(getFilesDir(), "wallpaper.img").exists());
             JSONObject prefs = new JSONObject();
             prefs.put("sounds", prefBool("sounds", true));
             prefs.put("effects", prefBool("effects", true));
             prefs.put("glow", prefBool("glow", true));
+            prefs.put("island", prefBool("island", true));
+            prefs.put("saver", prefBool("saver", true));
             o.put("prefs", prefs);
 
             List<String> storedOrder = savedWheelOrder();
@@ -936,6 +1280,7 @@ public class MainActivity extends Activity {
                         "volup".equals(cmd) ? AudioManager.ADJUST_RAISE : AudioManager.ADJUST_LOWER,
                         AudioManager.FLAG_SHOW_UI);
             }
+            updateIslandStatus();
             return;
         }
         int key = -1;
@@ -1168,6 +1513,8 @@ public class MainActivity extends Activity {
         if (o.has("sounds")) ed.putBoolean("sounds", o.optBoolean("sounds", true));
         if (o.has("effects")) ed.putBoolean("effects", o.optBoolean("effects", true));
         if (o.has("glow")) ed.putBoolean("glow", o.optBoolean("glow", true));
+        if (o.has("island")) ed.putBoolean("island", o.optBoolean("island", true));
+        if (o.has("saver")) ed.putBoolean("saver", o.optBoolean("saver", true));
         ed.apply();
         runOnUiThread(new Runnable() {
             @Override public void run() { applyPrefs(); }
@@ -1698,6 +2045,13 @@ public class MainActivity extends Activity {
 
     @Override
     public boolean dispatchKeyEvent(KeyEvent event) {
+        if (event.getAction() == KeyEvent.ACTION_DOWN) {
+            if (saverOpen()) {
+                hideSaver();
+                return true;
+            }
+            resetIdleTimer();
+        }
         if (event.getAction() == KeyEvent.ACTION_DOWN
                 && event.getKeyCode() == KeyEvent.KEYCODE_BACK) {
             if (phoneOverlay != null && phoneOverlay.getVisibility() == View.VISIBLE) {
@@ -1746,6 +2100,11 @@ public class MainActivity extends Activity {
         loadAppsAsync();
         handler.removeCallbacks(ticker);
         handler.postDelayed(ticker, 10_000L);
+        handler.removeCallbacks(mediaPoll);
+        handler.post(mediaPoll);
+        handler.removeCallbacks(weatherRunnable);
+        handler.post(weatherRunnable);
+        resetIdleTimer();
     }
 
     @Override
@@ -1756,11 +2115,21 @@ public class MainActivity extends Activity {
         if (carousel != null) carousel.pause();
         if (glow != null) glow.stopBreathing();
         handler.removeCallbacks(ticker);
+        handler.removeCallbacks(mediaPoll);
+        handler.removeCallbacks(weatherRunnable);
+        handler.removeCallbacks(saverIdleRunnable);
+        if (saver != null && saver.getVisibility() == View.VISIBLE) {
+            saver.onHidden();
+            saver.setVisibility(View.GONE);
+        }
     }
 
     @Override
     protected void onDestroy() {
         super.onDestroy();
+        handler.removeCallbacks(mediaPoll);
+        handler.removeCallbacks(weatherRunnable);
+        handler.removeCallbacks(saverIdleRunnable);
         closeRootShell();
         PhoneServer.stop();
         phoneServer = null;
