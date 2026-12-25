@@ -251,7 +251,7 @@ public class MainActivity extends Activity {
         root.addView(hints, hlp);
 
         TextView footer = new TextView(this);
-        footer.setText("ORBIT TV  //  BUILD-09  //  HEXTECH CAROUSEL");
+        footer.setText("ORBIT TV  //  BUILD-10  //  HEXTECH CAROUSEL");
         footer.setTextSize(TypedValue.COMPLEX_UNIT_PX, px(12));
         footer.setTypeface(Typeface.SERIF);
         footer.setLetterSpacing(0.3f);
@@ -400,7 +400,7 @@ public class MainActivity extends Activity {
         LinearLayout storeBox = statBox("STORAGE", storagePct());
         storageView = (TextView) storeBox.getChildAt(1);
         side.addView(storeBox);
-        side.addView(statBox("BUILD", "09"));
+        side.addView(statBox("BUILD", "10"));
         FrameLayout.LayoutParams slp = new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         slp.gravity = Gravity.LEFT | Gravity.CENTER_VERTICAL;
@@ -1216,8 +1216,8 @@ public class MainActivity extends Activity {
             o.put("temp", socTemp());
             o.put("mem", memoryPct());
             o.put("storage", storagePct());
-            o.put("version", "0.5");
-            o.put("build", "08");
+            o.put("version", "0.6");
+            o.put("build", "10");
             o.put("wallpaper", new File(getFilesDir(), "wallpaper.img").exists());
             JSONObject prefs = new JSONObject();
             prefs.put("sounds", prefBool("sounds", true));

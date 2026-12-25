@@ -1,6 +1,8 @@
 # build outputs
 launcher/build/
 phone/build/
+warm/launcher/build/
+warm/phone/build/
 *.apk
 *.idsig
 *.keystore

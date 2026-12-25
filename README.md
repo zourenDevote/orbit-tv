@@ -4,6 +4,8 @@
 
 **ORBIT TV** 是一个为 Android TV 盒子写的原生自定义桌面：中央六边形应用轮盘、实时系统监控、系统快捷面板、局域网手机控制，以及为低功耗盒子调过的动效与音效。纯 Java、无第三方依赖（仅内置 ZXing 用于二维码）、不打包任何播放器或内容。
 
+同一个仓库还包含一套给长辈用的暖色前端 **暖阳 TV（Warm TV）**：奶油色大字、3×2 六格首页（看电视 / 看剧 / 更多应用 / 手机遥控 / 设置 / 电源），功能与 ORBIT TV 保持一致，配套独立的「暖阳遥控」手机 App，详见 [warm/README.md](warm/README.md)。
+
 ![ORBIT TV main screen](docs/images/ui-main.png)
 
 ## 特性
@@ -65,15 +67,17 @@
 ## 下载
 
 - 最新 Release：<https://github.com/zourenDevote/orbit-tv/releases>
-- Release 包含两个 APK：
-  - `orbit-tv-<版本>.apk`：**ORBIT TV 桌面本身**（不包含 Kodi、影视应用或直播源）
+- Release 包含 4 个 APK：
+  - `orbit-tv-<版本>.apk`：**ORBIT TV 桌面**（海克斯轮盘，不包含 Kodi、影视应用或直播源）
   - `orbit-tv-phone-<版本>.apk`：**ORBIT 遥控** 手机 App（遥控 + 管理）
+  - `warm-tv-<版本>.apk`：**暖阳 TV 桌面**（暖色 6 格，给长辈用，可与 ORBIT TV 共存）
+  - `warm-tv-phone-<版本>.apk`：**暖阳遥控** 手机 App（配套暖阳 TV）
 - 官方 Release 由 GitHub Actions 自动构建；本地 `build.sh` 生成的签名和 Release 版不同，覆盖安装前可能需要先卸载旧版
-- 当前版本：**v0.5**（versionCode 5）
+- 当前版本：ORBIT TV **v0.6**（versionCode 6）、暖阳 TV **v0.1**（versionCode 1）
 
 ## 环境要求
 
-- Android 9+（API 28+）的电视盒子 / 平板，带方向键或遥控器
+- Android 8.1+（API 27+）的电视盒子 / 平板，带方向键或遥控器
 - 构建：
   - Android SDK：`platforms;android-28` + `build-tools`（34 以上均可）
   - JDK 17+（推荐 Android Studio 自带 JBR 21）
@@ -85,8 +89,10 @@
 
 ```bash
 export ANDROID_SDK_ROOT="$HOME/Android/Sdk"   # Windows: %LOCALAPPDATA%\Android\Sdk
-bash launcher/build.sh     # TV 桌面 → launcher/build/diy-os.apk
-bash phone/build.sh        # 手机 App → phone/build/orbit-tv-phone.apk
+bash launcher/build.sh          # ORBIT TV 桌面 → launcher/build/diy-os.apk
+bash phone/build.sh             # ORBIT 遥控 → phone/build/orbit-tv-phone.apk
+bash warm/launcher/build.sh     # 暖阳 TV 桌面 → warm/launcher/build/diy-os.apk
+bash warm/phone/build.sh        # 暖阳遥控 → warm/phone/build/warm-tv-phone.apk
 ```
 
 构建脚本会自动寻找 `aapt2` / `javac` / `d8` / `zipalign` / `apksigner`，并编译 `libs/zxing-core-3.5.3.jar` 进 APK。
@@ -171,8 +177,8 @@ python3 tools/build_bootanimation.py --help
 
 ## 兼容性
 
-- 纯 Java、无 native 库，**不挑 ABI**；minSdk 28，Android 9+ 可安装
-- 已在 **X96 Max+（S905X3，Android 9，32 位用户空间 armeabi-v7a）** 上验证
+- 纯 Java、无 native 库，**不挑 ABI**；minSdk 27，Android 8.1+ 可安装
+- 已在 **X96 Max+（S905X3，Android 9，32 位用户空间 armeabi-v7a）** 和 **X96Max（S905X2，Android 8.1，2G/16G）** 上验证
 - 温度读取 `/sys/class/thermal/thermal_zone0/temp`，读不到时显示 `--°C`
 - 设置/投屏的 Activity 名称因固件而异，已做回退，仍可能需要在 `MainActivity` 中适配包名
 - 4K 输出会按屏幕宽度等比缩放 UI
@@ -180,14 +186,18 @@ python3 tools/build_bootanimation.py --help
 ## 目录结构
 
 ```
-launcher/              TV 桌面源码（原生 Java + Canvas）
+launcher/              ORBIT TV 桌面源码（原生 Java + Canvas）
   assets/              合成音效
   assets/web/          手机控制页（单页 HTML/CSS/JS，由 TV 内置服务提供）
   mockup/              HTML 交互原型
   build.sh             无 Gradle 构建脚本
-phone/                 手机 App 源码（WebView + 相机扫码，原生 Java）
+phone/                 ORBIT 遥控手机 App 源码（WebView + 相机扫码，原生 Java）
   res/                 应用图标
   build.sh             无 Gradle 构建脚本
+warm/                  暖阳 TV（给长辈的暖色前端，独立 APK）
+  launcher/            暖阳 TV 桌面源码（包名 com.diy.tv.warm）
+  phone/               暖阳遥控手机 App 源码（包名 com.diy.tv.warm.phone）
+  README.md            暖阳 TV 说明
 libs/                  ZXing core 3.5.3（Apache-2.0，二维码生成与扫码）
 tools/                 开机动画 / 音效生成工具
 tests/                 build_bootanimation 单元测试
@@ -214,7 +224,8 @@ samples/demo.m3u       公开测试流示例
 
 **ORBIT TV** is a lightweight, dependency-free Android TV launcher written in plain Java. It features a rotating hex-grid app carousel, live system stats (SoC temperature, RAM, storage), a system quick panel (phone / settings / network / cast / power), a built-in LAN phone control page, and carefully tuned animations for low-end TV boxes.
 
-- Pure Java, no native libraries (only ZXing core for QR codes), minSdk 28 (Android 9+)
+- Pure Java, no native libraries (only ZXing core for QR codes), minSdk 27 (Android 8.1+)
+- **Warm TV (暖阳 TV)** is a warm, large-type frontend for parents in the same repo (`warm/`): 6-tile home (TV / video / all apps / phone remote / settings / power), same features and phone-control API, packaged as a separate app (`com.diy.tv.warm`) with its own phone app (`暖阳遥控`). Releases ship 4 APKs: `orbit-tv-*`, `orbit-tv-phone-*`, `warm-tv-*`, `warm-tv-phone-*`.
 - **Phone control**: scan the QR shown under Quick panel → Phone, then use the browser or the bundled **ORBIT 遥控** Android app (`minSdk 26`, `targetSdk 34`) for D-pad, app management, wallpaper upload and Kodi playlist upload
 - Tested on X96 Max+ (Amlogic S905X3, Android 9, 32-bit userland)
 - Idle CPU ~4.5%, PSS ~56 MB, SoC ~57°C on the test device

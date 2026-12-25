@@ -132,12 +132,12 @@ rm -rf build/classes build/dex build/base.apk build/unaligned.apk build/aligned.
 mkdir -p build/classes build/dex
 
 "$AAPT2" link -o build/base.apk -I "$AJ" \
-  --manifest AndroidManifest.xml --min-sdk-version 28 --target-sdk-version 28
+  --manifest AndroidManifest.xml --min-sdk-version 27 --target-sdk-version 28
 
 "$JAVAC" --release 8 -encoding UTF-8 -classpath "$AJ$CP_SEP$LIB" \
   -d build/classes src/com/diy/tv/launcher/*.java
 
-"$D8" --lib "$AJ" --min-api 28 --output build/dex \
+"$D8" --lib "$AJ" --min-api 27 --output build/dex \
   build/classes/com/diy/tv/launcher/*.class "$LIB"
 
 "$PYTHON" - <<'EOF'
