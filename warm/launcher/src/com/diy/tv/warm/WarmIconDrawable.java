@@ -11,7 +11,7 @@ import android.graphics.drawable.Drawable;
 
 /** Simple rounded-line icons for the warm home screen, drawn in a 24x24 design square. */
 public class WarmIconDrawable extends Drawable {
-    public static final int SUN = 0, TV = 1, FILM = 2, GRID = 3, PHONE = 4, GEAR = 5, POWER = 6;
+    public static final int SUN = 0, TV = 1, FILM = 2, GRID = 3, PHONE = 4, GEAR = 5, POWER = 6, MOON = 7;
 
     private final int type;
     private int color;
@@ -51,6 +51,7 @@ public class WarmIconDrawable extends Drawable {
             case PHONE: drawPhone(c); break;
             case GEAR: drawGear(c); break;
             case POWER: drawPower(c); break;
+            case MOON: drawMoon(c); break;
             default: break;
         }
         c.restore();
@@ -114,6 +115,14 @@ public class WarmIconDrawable extends Drawable {
         c.drawLine(12f, 2.6f, 12f, 11.2f, stroke);
         rect.set(4.8f, 5.6f, 19.2f, 20.0f);
         c.drawArc(rect, -55f, 290f, false, stroke);
+    }
+
+    private void drawMoon(Canvas c) {
+        path.reset();
+        path.addCircle(12f, 12f, 8.2f, Path.Direction.CW);
+        path.addCircle(16.2f, 8.8f, 7.4f, Path.Direction.CW);
+        path.setFillType(Path.FillType.EVEN_ODD);
+        c.drawPath(path, fill);
     }
 
     @Override public void setAlpha(int alpha) {

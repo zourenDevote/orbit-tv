@@ -148,13 +148,16 @@ public class WarmSaverView extends View {
         c.drawCircle(cx, cy - px(22), px(13), colon);
         c.drawCircle(cx, cy + px(22), px(13), colon);
 
-        // date
+        // date (+ lunar)
         java.text.SimpleDateFormat df = new java.text.SimpleDateFormat("M月d日 EEEE", java.util.Locale.CHINA);
+        String dateStr = df.format(cal.getTime());
+        String lunar = LunarUtil.forTime(cal.getTimeInMillis());
+        if (!lunar.isEmpty()) dateStr = dateStr + " · " + lunar;
         text.setTypeface(Typeface.create(Typeface.DEFAULT, Typeface.BOLD));
         text.setColor(BROWN);
-        text.setTextSize(px(48));
+        text.setTextSize(px(46));
         float y = y0 + cardH + px(86);
-        c.drawText(df.format(cal.getTime()), w / 2f, y, text);
+        c.drawText(dateStr, w / 2f, y, text);
 
         // weather + core temp
         text.setColor(BROWN2);

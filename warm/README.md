@@ -4,14 +4,16 @@
 
 ## 界面
 
-- 首页：顶部「暖阳 TV」+ 大时钟 + 日期 + 天气 + 正在播放状态条；中央 3×2 六个格子
-  **看电视**（Kodi）/ **看剧**（云视听极光）/ **更多应用** / **手机遥控** / **设置** / **电源**；底部按键提示
+- 首页：顶部「暖阳 TV」+ 大时钟 + 日期（含农历，如「12月25日 星期五 · 农历冬月十七」）+ 天气（城市 · 天气 · 温度）+ 正在播放状态条；中央 3×2 六个格子
+  **看电视**（Kodi）/ **看剧**（云视听极光）/ **更多应用** / **手机遥控** / **设置** / **电源**；右下角「屏保」按钮（月亮图标，可手动进入屏保）；底部按键提示
 - 焦点：橙黄粗描边 + 放大；▲ 可从第一行聚焦到「正在播放」状态条，确定键展开媒体控制卡片（上一个 / 播放暂停 / 下一个 + 天气 / 温度 / 音量）
 - 全部应用：4 列大格子，带真实应用图标
 - 电源：二次确认，默认聚焦「取消」
-- 屏保：闲置 2 分钟自动进入（暖色翻页大时钟 + 日期 + 天气 + 核心温度 + 正在播放），任意键 / 触摸唤醒
+- 屏保：闲置 2 分钟自动进入（暖色翻页大时钟 + 日期含农历 + 天气 + 核心温度 + 正在播放），任意键 / 触摸唤醒；首页右下角「屏保」按钮可手动进入
 - 手机控制：内置 `PhoneServer`（`assets/web/` 暖色主题页面，扫码即用），接口与 ORBIT TV 相同（/api/state、/api/remote、/api/apps/launch、/api/apps/config、/api/settings、/api/wallpaper、/api/kodi/playlist、/api/system）
 - 壁纸：手机上传后保存到 `files/wallpaper.img`，`WarmBackgroundView` 铺满并叠浅暖色蒙层；未上传时显示奶油色日出远山默认背景
+- 天气地区：默认「自动」（按公网 IP 用 ip-api.com 识别城市，每 30 分钟刷新；需要 IPv4），也可在手机页「设置 → 天气地区」手动输入城市名（Open-Meteo 地理编码转经纬度）或点「自动定位」切回；天气来自 Open-Meteo
+- 农历：`LunarUtil` 使用系统 `android.icu.util.ChineseCalendar`（Android 8+ 自带，离线可用）；日期同时显示在首页右上和屏保
 
 ## 源码结构
 
@@ -29,6 +31,7 @@ warm/
       WarmSaverView.java            暖色屏保大时钟
       WarmIconDrawable.java         矢量图标（太阳 / 电视 / 剧 / 网格 / 手机 / 设置 / 电源）
       WarmSounds.java               SoundPool 音效
+      LunarUtil.java                农历日期（android.icu.util.ChineseCalendar）
   phone/                            暖阳遥控 App（包名 com.diy.tv.warm.phone，minSdk 26 / targetSdk 34）
     src/com/diy/tv/warm/phone/      ConnectActivity / RemoteActivity（WebView 壳）/ ScanActivity（扫码）
     res/mipmap-xxxhdpi/ic_launcher.png

@@ -102,6 +102,7 @@ public class MainActivity extends Activity {
     private TextView pillText;
     private TextView greetView, clockView, dateView, weatherView;
     private TextView hints;
+    private TextView saverBtn;
 
     /* tiles */
     private final List<Tile> tiles = new ArrayList<>();
@@ -135,6 +136,11 @@ public class MainActivity extends Activity {
     private volatile String mediaTotal = "--:--";
     private volatile String weatherLabel = "--°C";
     private volatile long weatherAt = 0L;
+    private volatile double weatherLat = 39.9042;
+    private volatile double weatherLon = 116.4074;
+    private volatile String weatherCity = "";
+    private volatile boolean weatherAuto = true;
+    private volatile long weatherIpAt = 0L;
 
     private volatile boolean isForeground = false;
     private volatile String lastLaunchedPkg;
@@ -180,6 +186,19 @@ public class MainActivity extends Activity {
         super.onCreate(savedInstanceState);
         hideSystemUi();
         designW = getResources().getDisplayMetrics().widthPixels / 1920f;
+        SharedPreferences uiPrefs = getSharedPreferences(PREFS_UI, MODE_PRIVATE);
+        if ("manual".equals(uiPrefs.getString("weather_mode", "auto"))) {
+            weatherAuto = false;
+            weatherCity = uiPrefs.getString("weather_city", "北京");
+            weatherLat = uiPrefs.getFloat("weather_lat", 39.9042f);
+            weatherLon = uiPrefs.getFloat("weather_lon", 116.4074f);
+        } else {
+            weatherAuto = true;
+            weatherCity = uiPrefs.getString("weather_auto_city", "");
+            weatherLat = uiPrefs.getFloat("weather_auto_lat", 39.9042f);
+            weatherLon = uiPrefs.getFloat("weather_auto_lon", 116.4074f);
+        }
+        weatherLabel = weatherDisplay(null);
 
         root = new FrameLayout(this);
         root.setBackgroundColor(CREAM);
@@ -293,6 +312,44 @@ public class MainActivity extends Activity {
         hlp.leftMargin = Math.round(px(56));
         hlp.bottomMargin = Math.round(px(26));
         homeLayer.addView(hints, hlp);
+
+        // screensaver entry, bottom-right
+        saverBtn = textView("屏保", 24, BROWN2, true);
+        saverBtn.setSingleLine(true);
+        saverBtn.setGravity(Gravity.CENTER_VERTICAL);
+        saverBtn.setPadding(Math.round(px(24)), 0, Math.round(px(28)), 0);
+        saverBtn.setBackground(roundStroke(0xBFFFFFFF, 999, 2, 0x40FF9A50));
+        final WarmIconDrawable moon = new WarmIconDrawable(WarmIconDrawable.MOON, ORANGE_D);
+        moon.setBounds(0, 0, Math.round(px(28)), Math.round(px(28)));
+        saverBtn.setCompoundDrawables(moon, null, null, null);
+        saverBtn.setCompoundDrawablePadding(Math.round(px(8)));
+        saverBtn.setFocusable(true);
+        saverBtn.setClickable(true);
+        saverBtn.setDefaultFocusHighlightEnabled(false);
+        saverBtn.setOnFocusChangeListener(new View.OnFocusChangeListener() {
+            @Override public void onFocusChange(View v, boolean focused) {
+                saverBtn.setBackground(focused
+                        ? gradStroke(0xFFFF8E2E, 0xFFFF6A0A, 999, 5, YELLOW)
+                        : roundStroke(0xBFFFFFFF, 999, 2, 0x40FF9A50));
+                moon.setColor(focused ? 0xFFFFFFFF : ORANGE_D);
+                saverBtn.setTextColor(focused ? 0xFFFFFFFF : BROWN2);
+                saverBtn.animate().scaleX(focused ? 1.05f : 1f).scaleY(focused ? 1.05f : 1f)
+                        .setDuration(140).start();
+                if (focused && sounds != null) sounds.playTick();
+            }
+        });
+        saverBtn.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                if (sounds != null) sounds.playSelect();
+                showSaver();
+            }
+        });
+        FrameLayout.LayoutParams sbp = new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, Math.round(px(56)),
+                Gravity.RIGHT | Gravity.BOTTOM);
+        sbp.rightMargin = Math.round(px(56));
+        sbp.bottomMargin = Math.round(px(20));
+        homeLayer.addView(saverBtn, sbp);
     }
 
     private void buildTopBar() {
@@ -545,6 +602,7 @@ public class MainActivity extends Activity {
     private void setHomeFocusable(boolean on) {
         for (Tile t : tiles) t.view.setFocusable(on);
         if (playingPill != null) playingPill.setFocusable(on);
+        if (saverBtn != null) saverBtn.setFocusable(on);
     }
 
     /* ================= actions ================= */
@@ -650,7 +708,10 @@ public class MainActivity extends Activity {
     private void updateClock() {
         Date now = new Date();
         if (clockView != null) clockView.setText(timeFmt.format(now));
-        if (dateView != null) dateView.setText(dateFmt.format(now));
+        if (dateView != null) {
+            String lunar = LunarUtil.forTime(now.getTime());
+            dateView.setText(dateFmt.format(now) + (lunar.isEmpty() ? "" : " · " + lunar));
+        }
         if (greetView != null) greetView.setText(greeting());
     }
 
@@ -938,10 +999,31 @@ public class MainActivity extends Activity {
             @Override public void run() {
                 try {
                     long now = System.currentTimeMillis();
+                    if (weatherAuto && (weatherIpAt == 0L || now - weatherIpAt > 30 * 60 * 1000L)) {
+                        IpLoc loc = ipLocate();
+                        weatherIpAt = now;
+                        if (loc != null) {
+                            weatherLat = loc.lat;
+                            weatherLon = loc.lon;
+                            if (loc.city != null && !loc.city.isEmpty()) weatherCity = loc.city;
+                            SharedPreferences.Editor ed = getSharedPreferences(PREFS_UI, MODE_PRIVATE).edit();
+                            ed.putString("weather_auto_city", weatherCity);
+                            ed.putFloat("weather_auto_lat", (float) weatherLat);
+                            ed.putFloat("weather_auto_lon", (float) weatherLon);
+                            ed.apply();
+                            weatherAt = 0L;
+                            weatherLabel = weatherDisplay(null);
+                            handler.post(new Runnable() {
+                                @Override public void run() { updateIslandStatus(); }
+                            });
+                        }
+                    }
                     if (weatherAt > 0 && now - weatherAt < 30 * 60 * 1000L) return;
-                    java.net.HttpURLConnection c = (java.net.HttpURLConnection) new java.net.URL(
-                            "https://api.open-meteo.com/v1/forecast?latitude=39.9042&longitude=116.4074"
-                                    + "&current=temperature_2m,weather_code&timezone=Asia%2FShanghai").openConnection();
+                    String url = String.format(Locale.ROOT,
+                            "https://api.open-meteo.com/v1/forecast?latitude=%.4f&longitude=%.4f"
+                                    + "&current=temperature_2m,weather_code&timezone=Asia%%2FShanghai",
+                            weatherLat, weatherLon);
+                    java.net.HttpURLConnection c = (java.net.HttpURLConnection) new java.net.URL(url).openConnection();
                     c.setConnectTimeout(4000);
                     c.setReadTimeout(5000);
                     if (c.getResponseCode() != 200) {
@@ -961,7 +1043,7 @@ public class MainActivity extends Activity {
                         double t = cur.optDouble("temperature_2m", Double.NaN);
                         int code = cur.optInt("weather_code", 0);
                         if (!Double.isNaN(t)) {
-                            weatherLabel = weatherText(code) + " " + Math.round(t) + "°C";
+                            weatherLabel = weatherDisplay(weatherText(code) + " " + Math.round(t) + "°C");
                             weatherAt = now;
                             handler.post(new Runnable() {
                                 @Override public void run() { updateIslandStatus(); }
@@ -972,6 +1054,133 @@ public class MainActivity extends Activity {
                 }
             }
         }, "weather-poll").start();
+    }
+
+    /** "城市 · 晴 9°C" (or just the weather part when no city is known). */
+    private String weatherDisplay(String wx) {
+        String city = weatherCity == null ? "" : weatherCity;
+        String w = wx == null ? "--°C" : wx;
+        return city.isEmpty() ? w : city + " · " + w;
+    }
+
+    private static class IpLoc {
+        double lat, lon;
+        String city;
+    }
+
+    /** IP-based city guess (ip-api.com free endpoint, HTTP, Chinese names). */
+    private static IpLoc ipLocate() {
+        try {
+            java.net.HttpURLConnection c = (java.net.HttpURLConnection) new java.net.URL(
+                    "http://ip-api.com/json/?lang=zh-CN&fields=status,city,regionName,country,lat,lon").openConnection();
+            c.setConnectTimeout(4000);
+            c.setReadTimeout(5000);
+            if (c.getResponseCode() != 200) {
+                c.disconnect();
+                return null;
+            }
+            java.io.InputStream in = c.getInputStream();
+            java.io.ByteArrayOutputStream bo = new java.io.ByteArrayOutputStream();
+            byte[] buf = new byte[2048];
+            int n;
+            while ((n = in.read(buf)) > 0) bo.write(buf, 0, n);
+            in.close();
+            c.disconnect();
+            JSONObject o = new JSONObject(new String(bo.toByteArray(), "UTF-8"));
+            if (!"success".equals(o.optString("status"))) return null;
+            double lat = o.optDouble("lat", Double.NaN);
+            double lon = o.optDouble("lon", Double.NaN);
+            if (Double.isNaN(lat) || Double.isNaN(lon)) return null;
+            String city = o.optString("city", "");
+            if (city.isEmpty()) city = o.optString("regionName", "");
+            IpLoc r = new IpLoc();
+            r.lat = lat;
+            r.lon = lon;
+            r.city = city;
+            return r;
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    /** Manual city: resolve with Open-Meteo geocoding, save coords, refresh weather. */
+    private void setWeatherCity(final String city) {
+        new Thread(new Runnable() {
+            @Override public void run() {
+                double[] geo = geocode(city);
+                if (geo == null) {
+                    handler.post(new Runnable() {
+                        @Override public void run() {
+                            Toast.makeText(MainActivity.this, "没有找到这个城市：" + city,
+                                    Toast.LENGTH_LONG).show();
+                        }
+                    });
+                    return;
+                }
+                weatherAuto = false;
+                weatherCity = city;
+                weatherLat = geo[0];
+                weatherLon = geo[1];
+                weatherAt = 0L;
+                SharedPreferences.Editor ed = getSharedPreferences(PREFS_UI, MODE_PRIVATE).edit();
+                ed.putString("weather_mode", "manual");
+                ed.putString("weather_city", weatherCity);
+                ed.putFloat("weather_lat", (float) weatherLat);
+                ed.putFloat("weather_lon", (float) weatherLon);
+                ed.apply();
+                weatherLabel = weatherDisplay(null);
+                handler.post(new Runnable() {
+                    @Override public void run() { updateIslandStatus(); }
+                });
+                fetchWeather();
+            }
+        }, "weather-geo").start();
+    }
+
+    /** Automatic city: detect from public IP next time weather refreshes. */
+    private void setWeatherAuto() {
+        weatherAuto = true;
+        weatherIpAt = 0L;
+        weatherAt = 0L;
+        SharedPreferences.Editor ed = getSharedPreferences(PREFS_UI, MODE_PRIVATE).edit();
+        ed.putString("weather_mode", "auto");
+        ed.apply();
+        weatherLabel = weatherDisplay(null);
+        updateIslandStatus();
+        fetchWeather();
+    }
+
+    private static double[] geocode(String city) {
+        try {
+            String q = java.net.URLEncoder.encode(city, "UTF-8");
+            java.net.HttpURLConnection c = (java.net.HttpURLConnection) new java.net.URL(
+                    "https://geocoding-api.open-meteo.com/v1/search?name=" + q
+                            + "&count=1&language=zh&format=json").openConnection();
+            c.setConnectTimeout(4000);
+            c.setReadTimeout(5000);
+            if (c.getResponseCode() != 200) {
+                c.disconnect();
+                return null;
+            }
+            java.io.InputStream in = c.getInputStream();
+            java.io.ByteArrayOutputStream bo = new java.io.ByteArrayOutputStream();
+            byte[] buf = new byte[2048];
+            int n;
+            while ((n = in.read(buf)) > 0) bo.write(buf, 0, n);
+            in.close();
+            c.disconnect();
+            JSONObject o = new JSONObject(new String(bo.toByteArray(), "UTF-8"));
+            JSONArray results = o.optJSONArray("results");
+            if (results == null || results.length() == 0) return null;
+            JSONObject r = results.optJSONObject(0);
+            if (r == null) return null;
+            double lat = r.optDouble("latitude", Double.NaN);
+            double lon = r.optDouble("longitude", Double.NaN);
+            if (Double.isNaN(lat) || Double.isNaN(lon)) return null;
+            return new double[]{lat, lon};
+        } catch (Exception e) {
+            return null;
+        }
     }
 
     private static String weatherText(int code) {
@@ -1319,8 +1528,9 @@ public class MainActivity extends Activity {
             o.put("temp", socTemp());
             o.put("mem", memoryPct());
             o.put("storage", storagePct());
-            o.put("version", "0.1");
-            o.put("build", "01");
+            o.put("version", "0.2");
+            o.put("build", "02");
+            o.put("weatherCity", weatherCity);
             o.put("wallpaper", new File(getFilesDir(), "wallpaper.img").exists());
             JSONObject prefs = new JSONObject();
             prefs.put("sounds", prefBool("sounds", true));
@@ -1328,6 +1538,8 @@ public class MainActivity extends Activity {
             prefs.put("glow", prefBool("glow", true));
             prefs.put("island", prefBool("island", true));
             prefs.put("saver", prefBool("saver", true));
+            prefs.put("weatherCity", weatherCity);
+            prefs.put("weatherAuto", weatherAuto);
             o.put("prefs", prefs);
 
             List<String> storedOrder = savedWheelOrder();
@@ -1616,9 +1828,16 @@ public class MainActivity extends Activity {
         if (o.has("glow")) ed.putBoolean("glow", o.optBoolean("glow", true));
         if (o.has("island")) ed.putBoolean("island", o.optBoolean("island", true));
         if (o.has("saver")) ed.putBoolean("saver", o.optBoolean("saver", true));
+        final String newCity = o.has("weatherCity") ? o.optString("weatherCity", "").trim() : "";
+        final boolean newAuto = o.has("weatherCityAuto") && o.optBoolean("weatherCityAuto", false);
+        if (!newCity.isEmpty()) ed.putString("weather_city", newCity);
         ed.apply();
         runOnUiThread(new Runnable() {
-            @Override public void run() { applyPrefs(); }
+            @Override public void run() {
+                applyPrefs();
+                if (newAuto) setWeatherAuto();
+                else if (!newCity.isEmpty()) setWeatherCity(newCity);
+            }
         });
     }
 

@@ -73,7 +73,7 @@
   - `warm-tv-<版本>.apk`：**暖阳 TV 桌面**（暖色 6 格，给长辈用，可与 ORBIT TV 共存）
   - `warm-tv-phone-<版本>.apk`：**暖阳遥控** 手机 App（配套暖阳 TV）
 - 官方 Release 由 GitHub Actions 自动构建；本地 `build.sh` 生成的签名和 Release 版不同，覆盖安装前可能需要先卸载旧版
-- 当前版本：ORBIT TV **v0.6**（versionCode 6）、暖阳 TV **v0.1**（versionCode 1）
+- 当前版本：ORBIT TV **v0.7**（versionCode 7）、暖阳 TV **v0.2**（versionCode 2）
 
 ## 环境要求
 

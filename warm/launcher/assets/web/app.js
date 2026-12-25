@@ -98,13 +98,15 @@
     $('#statSto').textContent = S.storage || '—';
     $('#netSub').textContent = '已连接 · ' + (S.ip || '—');
     $('#verText').textContent = 'v' + (S.version || '0.2');
-    $('#aboutVer').textContent = '暖阳 TV · v' + (S.version || '0.1') + ' · BUILD-' + (S.build || '01');
+    $('#aboutVer').textContent = '暖阳 TV · v' + (S.version || '0.2') + ' · BUILD-' + (S.build || '02');
     const p = S.prefs || {};
     setToggle('#tgSounds', p.sounds);
     setToggle('#tgEffects', p.effects);
     setToggle('#tgGlow', p.glow);
     setToggle('#tgIsland', p.island);
     setToggle('#tgSaver', p.saver);
+    const wxSub = $('#wxCitySub');
+    if (wxSub) wxSub.textContent = (p.weatherAuto ? '自动 · ' : '当前 · ') + (p.weatherCity || '—');
     const wall = $('#wallPreview');
     const label = $('#wallLabel');
     if (S.wallpaper) {
@@ -420,6 +422,37 @@
   function openSheet(id) { const s = $('#' + id); if (s) s.classList.add('show'); }
   function closeSheets() { $$('.sheet').forEach(function (s) { s.classList.remove('show'); }); }
   $$('.sheet [data-close]').forEach(function (el) { el.addEventListener('click', closeSheets); });
+  const cityRow = $('#wxCityRow');
+  const cityInput = $('#wxCityInput');
+  if (cityRow && cityInput) {
+    cityRow.addEventListener('click', function () {
+      cityInput.value = (S && S.prefs && S.prefs.weatherCity) || '';
+      openSheet('sheet-city');
+    });
+    const saveCity = function (name) {
+      const city = String(name || '').trim();
+      if (!city) { toast('请输入城市名'); return; }
+      postJson('settings', { weatherCity: city }).then(function (r) {
+        if (r.prefs) { S.prefs = r.prefs; render(); }
+        closeSheets();
+        toast('天气地区已设为 ' + city);
+      }).catch(function () { toast('设置失败'); });
+    };
+    $('#wxCitySave').addEventListener('click', function () { saveCity(cityInput.value); });
+    $('#wxCityAuto').addEventListener('click', function () {
+      postJson('settings', { weatherCityAuto: true }).then(function (r) {
+        if (r.prefs) { S.prefs = r.prefs; render(); }
+        closeSheets();
+        toast('已设为自动定位（按网络）');
+      }).catch(function () { toast('设置失败'); });
+    });
+    cityInput.addEventListener('keydown', function (e) {
+      if (e.key === 'Enter') { e.preventDefault(); saveCity(cityInput.value); }
+    });
+    $$('#wxCityQuick .pillBtn').forEach(function (b) {
+      b.addEventListener('click', function () { saveCity(b.textContent); });
+    });
+  }
   $('#qPower').addEventListener('click', function () { openSheet('sheet-power'); });
   $('#powerRow').addEventListener('click', function () { openSheet('sheet-power'); });
   $('#rebootBtn').addEventListener('click', function () {
